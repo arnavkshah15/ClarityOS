@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-clarity-bg text-clarity-text antialiased;
+  min-height: 100vh;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(94, 200, 242, 0.12), transparent),
+    radial-gradient(ellipse 60% 40% at 100% 100%, rgba(167, 139, 250, 0.06), transparent);
+  background-attachment: fixed;
+}
+
+:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* Shared form controls */
+@layer components {
+  .input-field {
+    @apply mt-2 w-full rounded-xl border border-clarity-border bg-clarity-elevated px-4 py-3 text-clarity-text placeholder:text-clarity-faint transition;
+    @apply focus:border-clarity-primary focus:outline-none focus:ring-2 focus:ring-clarity-primary/30;
+  }
+
+  .btn-primary {
+    @apply inline-flex min-h-touch items-center justify-center gap-2 rounded-xl bg-clarity-primary px-5 py-3 text-sm font-semibold text-clarity-bg shadow-soft transition;
+    @apply hover:bg-clarity-primaryDark focus:outline-none focus:ring-2 focus:ring-clarity-focus;
+    @apply disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex min-h-touch items-center justify-center gap-2 rounded-xl border border-clarity-border bg-clarity-elevated px-5 py-3 text-sm font-medium text-clarity-text transition;
+    @apply hover:border-clarity-primary/50 hover:bg-clarity-card focus:outline-none focus:ring-2 focus:ring-clarity-focus;
+    @apply disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-ghost {
+    @apply inline-flex min-h-touch items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-clarity-muted transition;
+    @apply hover:bg-clarity-elevated hover:text-clarity-text focus:outline-none focus:ring-2 focus:ring-clarity-focus;
+  }
+
+  .card {
+    @apply rounded-3xl border border-clarity-borderSoft bg-clarity-surface/90 p-6 shadow-card backdrop-blur-sm;
+  }
+
+  .card-quiet {
+    @apply rounded-2xl border border-clarity-borderSoft bg-clarity-card/80 p-4;
+  }
+
+  .label-text {
+    @apply block text-sm font-medium text-clarity-text;
+  }
+
+  .help-text {
+    @apply mt-1 text-sm leading-relaxed text-clarity-muted;
+  }
+
+  .section-kicker {
+    @apply text-xs font-semibold uppercase tracking-[0.14em] text-clarity-primary;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
