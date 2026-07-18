@@ -25,28 +25,28 @@
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Statements</span>
-                <span class='fraction'>71/71</span>
+                <span class='fraction'>87/87</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Branches</span>
-                <span class='fraction'>18/18</span>
+                <span class='fraction'>19/19</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Functions</span>
-                <span class='fraction'>3/3</span>
+                <span class='fraction'>4/4</span>
             </div>
         
             
             <div class='fl pad1y space-right2'>
                 <span class="strong">100% </span>
                 <span class="quiet">Lines</span>
-                <span class='fraction'>71/71</span>
+                <span class='fraction'>87/87</span>
             </div>
         
             
@@ -134,7 +134,24 @@
 <a name='L69'></a><a href='#L69'>69</a>
 <a name='L70'></a><a href='#L70'>70</a>
 <a name='L71'></a><a href='#L71'>71</a>
-<a name='L72'></a><a href='#L72'>72</a></td><td class="line-coverage quiet"><span class="cline-any cline-yes">1x</span>
+<a name='L72'></a><a href='#L72'>72</a>
+<a name='L73'></a><a href='#L73'>73</a>
+<a name='L74'></a><a href='#L74'>74</a>
+<a name='L75'></a><a href='#L75'>75</a>
+<a name='L76'></a><a href='#L76'>76</a>
+<a name='L77'></a><a href='#L77'>77</a>
+<a name='L78'></a><a href='#L78'>78</a>
+<a name='L79'></a><a href='#L79'>79</a>
+<a name='L80'></a><a href='#L80'>80</a>
+<a name='L81'></a><a href='#L81'>81</a>
+<a name='L82'></a><a href='#L82'>82</a>
+<a name='L83'></a><a href='#L83'>83</a>
+<a name='L84'></a><a href='#L84'>84</a>
+<a name='L85'></a><a href='#L85'>85</a>
+<a name='L86'></a><a href='#L86'>86</a>
+<a name='L87'></a><a href='#L87'>87</a>
+<a name='L88'></a><a href='#L88'>88</a>
+<a name='L89'></a><a href='#L89'>89</a></td><td class="line-coverage quiet"><span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
@@ -155,6 +172,20 @@
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">9x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">7x</span>
+<span class="cline-any cline-yes">7x</span>
 <span class="cline-any cline-yes">7x</span>
 <span class="cline-any cline-yes">7x</span>
 <span class="cline-any cline-yes">7x</span>
@@ -205,6 +236,9 @@
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
 <span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-yes">1x</span>
+<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span></td><td class="text"><pre class="prettyprint lang-js">/**
  * Secure Vercel Serverless route — sole gateway to Gemini 2.5 Flash.
  * GEMINI_API_KEY is read only on the server; never sent to the client.
@@ -226,12 +260,26 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 &nbsp;
+/** Security headers applied to every response from this route. */
+function applySecurityHeaders(response: NextResponse): NextResponse {
+  response.headers.set('Content-Security-Policy', "default-src 'none'");
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('Referrer-Policy', 'no-referrer');
+  // Soft rate-limit signaling — hard enforcement handled at CDN/edge layer
+  response.headers.set('X-RateLimit-Limit', '60');
+  response.headers.set('X-RateLimit-Window', '60s');
+  return response;
+}
+&nbsp;
 function jsonError(
   error: string,
   code: ApiErrorBody['code'],
   status: number
-): NextResponse&lt;ApiErrorBody&gt; {
-  return NextResponse.json({ error, code }, { status });
+): NextResponse {
+  return applySecurityHeaders(
+    NextResponse.json({ error, code } satisfies ApiErrorBody, { status })
+  );
 }
 &nbsp;
 export async function POST(request: NextRequest): Promise&lt;NextResponse&gt; {
@@ -249,7 +297,7 @@ export async function POST(request: NextRequest): Promise&lt;NextResponse&gt; {
 &nbsp;
   try {
     const result = await generateIntervention(parsed.data);
-    return NextResponse.json(result, { status: 200 });
+    return applySecurityHeaders(NextResponse.json(result, { status: 200 }));
   } catch (err) {
     if (err instanceof GeminiConfigError) {
       return jsonError(err.message, 'MISSING_API_KEY', 503);
@@ -267,15 +315,18 @@ export async function POST(request: NextRequest): Promise&lt;NextResponse&gt; {
 &nbsp;
 /** Health / method probe — documents allowed method. */
 export async function GET(): Promise&lt;NextResponse&gt; {
-  return NextResponse.json(
-    {
-      service: 'clarityos-intervene',
-      methods: ['POST'],
-      modes: listInterveneModes(),
-    },
-    { status: 200 }
+  return applySecurityHeaders(
+    NextResponse.json(
+      {
+        service: 'clarityos-intervene',
+        methods: ['POST'],
+        modes: listInterveneModes(),
+      },
+      { status: 200 }
+    )
   );
 }
+&nbsp;
 &nbsp;</pre></td></tr></table></pre>
 
                 <div class='push'></div><!-- for sticky footer -->
@@ -283,7 +334,7 @@ export async function GET(): Promise&lt;NextResponse&gt; {
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://istanbul.js.org/" target="_blank" rel="noopener noreferrer">istanbul</a>
-                at 2026-07-18T06:53:58.499Z
+                at 2026-07-18T07:22:26.742Z
             </div>
         <script src="../../../prettify.js"></script>
         <script>

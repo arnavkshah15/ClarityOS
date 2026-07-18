@@ -89,6 +89,19 @@ describe('buildUserPrompt', () => {
     expect(p).toMatch(/outcome unknown/i);
   });
 
+  it('builds daily_nudge with and without text/hour', () => {
+    const withCtx = buildUserPrompt({
+      mode: 'daily_nudge',
+      currentHour: 9,
+      text: 'morning',
+      profileSummary: 'habit=x',
+    });
+    expect(withCtx).toMatch(/Current hour: 9/);
+    expect(withCtx).toMatch(/morning/);
+    const bare = buildUserPrompt({ mode: 'daily_nudge' });
+    expect(bare).toMatch(/daily nudge/i);
+  });
+
   it('builds friction prompt', () => {
     const p = buildUserPrompt({
       mode: 'friction',

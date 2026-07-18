@@ -194,6 +194,7 @@ export async function recordConfessional(
     const chunks: BlobPart[] = [];
     let recorder: MediaRecorder;
     let settled = false;
+    let cancelled = false;
     let stopTimer: ReturnType<typeof setTimeout> | null = null;
     let forceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -207,7 +208,7 @@ export async function recordConfessional(
     };
 
     const settleResolve = (result: RecordingResult) => {
-      if (settled) return;
+      if (settled || cancelled) return;
       settled = true;
       cleanup();
       resolve(result);
@@ -221,6 +222,10 @@ export async function recordConfessional(
     };
 
     const finish = () => {
+      if (cancelled) {
+        settleReject(new Error('Recording cancelled'));
+        return;
+      }
       const actualMime = resolveActualMime(
         recorder?.mimeType,
         mimeType
@@ -234,13 +239,12 @@ export async function recordConfessional(
     };
 
     const onAbort = () => {
-      try {
-        if (recorder && recorder.state !== 'inactive') {
-          safeStopRecorder(recorder);
-        }
-      } catch {
-        // ignore
+      cancelled = true;
+      // Stop if still active; onstop → finish() sees cancelled and rejects
+      if (recorder && recorder.state !== 'inactive') {
+        safeStopRecorder(recorder);
       }
+      // If stop did not settle (already inactive / no onstop), reject here
       settleReject(new Error('Recording cancelled'));
     };
 
@@ -296,11 +300,7 @@ export async function recordConfessional(
     // Force settle if onstop never fires (known browser edge case)
     forceTimer = setTimeout(() => {
       if (settled) return;
-      try {
-        safeStopRecorder(recorder);
-      } catch {
-        // ignore
-      }
+      safeStopRecorder(recorder);
       // If still not settled after stop attempt, finish with whatever we have
       setTimeout(() => {
         if (!settled) finish();

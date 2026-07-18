@@ -128,6 +128,61 @@ describe('UrgeDashboard', () => {
     });
   });
 
+  it('continues without audio when blob is empty', async () => {
+    const user = userEvent.setup();
+    const recordFn = jest.fn(async () => ({
+      blob: new Blob([]),
+      mimeType: 'audio/webm',
+      durationMs: 50,
+    }));
+    const interveneFn = jest.fn(async () => urgeResponse);
+    render(
+      <UrgeDashboard durationMs={10} recordFn={recordFn} interveneFn={interveneFn} />
+    );
+    await user.click(
+      screen.getByRole('button', { name: /start 15 second audio confessional/i })
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/box breathing/i)).toBeInTheDocument();
+    });
+    expect(interveneFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        audioBase64: undefined,
+        resisted: true,
+      })
+    );
+    expect(useHabitStore.getState().logs[0].hasAudio).toBe(false);
+  });
+
+  it('starts a new check-in from success state', async () => {
+    const user = userEvent.setup();
+    const interveneFn = jest.fn(async () => urgeResponse);
+    render(<UrgeDashboard interveneFn={interveneFn} />);
+    await user.click(screen.getByRole('button', { name: /log urge without audio/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /start a new check-in/i })).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: /start a new check-in/i }));
+    expect(screen.queryByText(/box breathing/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /log urge without audio/i })
+    ).not.toBeDisabled();
+  });
+
+  it('try again after error unlocks controls', async () => {
+    const user = userEvent.setup();
+    const interveneFn = jest.fn(async () => {
+      throw new Error('network down');
+    });
+    render(<UrgeDashboard interveneFn={interveneFn} />);
+    await user.click(screen.getByRole('button', { name: /log urge without audio/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/network down/i);
+    });
+    await user.click(screen.getByRole('button', { name: /try again/i }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('records confessional via injectable recordFn', async () => {
     const user = userEvent.setup();
     const recordFn = jest.fn(async () => ({

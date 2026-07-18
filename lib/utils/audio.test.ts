@@ -308,6 +308,19 @@ describe('recordConfessional', () => {
     expect(recording.stop).toHaveBeenCalled();
   });
 
+  it('safeStopRecorder swallows requestData and stop errors', () => {
+    const recording = {
+      state: 'recording',
+      requestData: jest.fn(() => {
+        throw new Error('no data');
+      }),
+      stop: jest.fn(() => {
+        throw new Error('stop fail');
+      }),
+    } as unknown as MediaRecorder;
+    expect(() => safeStopRecorder(recording)).not.toThrow();
+  });
+
   it('rejects when abort signal already aborted', async () => {
     const controller = new AbortController();
     controller.abort();
@@ -318,6 +331,187 @@ describe('recordConfessional', () => {
         signal: controller.signal,
       })
     ).rejects.toThrow(/cancelled/i);
+  });
+
+  it('cancels mid-recording when signal aborts', async () => {
+    jest.useFakeTimers();
+    class LongRecorder {
+      static isTypeSupported = () => true;
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((e: Event) => void) | null = null;
+      start = jest.fn(() => {
+        this.state = 'recording';
+      });
+      stop = jest.fn(function (this: LongRecorder) {
+        this.state = 'inactive';
+        // Fire onstop so finish() takes the cancelled branch
+        this.onstop?.();
+      });
+      requestData = jest.fn();
+      constructor(_s: MediaStream, _o?: { mimeType?: string }) {}
+    }
+
+    const controller = new AbortController();
+    const promise = recordConfessional({
+      durationMs: 5000,
+      stream: new MediaStream(),
+      MediaRecorderImpl: LongRecorder as unknown as typeof MediaRecorder,
+      signal: controller.signal,
+      now: () => 0,
+    });
+
+    await Promise.resolve();
+    controller.abort();
+
+    await expect(promise).rejects.toThrow(/cancelled/i);
+    jest.useRealTimers();
+  });
+
+  it('rejects cancel when recorder already inactive', async () => {
+    jest.useFakeTimers();
+    class IdleRecorder {
+      static isTypeSupported = () => true;
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((e: Event) => void) | null = null;
+      start = jest.fn(() => {
+        // start but immediately inactive — abort path skips stop
+        this.state = 'inactive';
+      });
+      stop = jest.fn();
+      requestData = jest.fn();
+      constructor(_s: MediaStream, _o?: { mimeType?: string }) {}
+    }
+
+    const controller = new AbortController();
+    const promise = recordConfessional({
+      durationMs: 5000,
+      stream: new MediaStream(),
+      MediaRecorderImpl: IdleRecorder as unknown as typeof MediaRecorder,
+      signal: controller.signal,
+      now: () => 0,
+    });
+
+    await Promise.resolve();
+    controller.abort();
+    await expect(promise).rejects.toThrow(/cancelled/i);
+    jest.useRealTimers();
+  });
+
+  it('force-finishes when onstop never fires', async () => {
+    jest.useFakeTimers();
+    class NoStopRecorder {
+      static isTypeSupported = () => true;
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((e: Event) => void) | null = null;
+      start = jest.fn(() => {
+        this.state = 'recording';
+      });
+      // stop does NOT call onstop — simulates stuck browser
+      stop = jest.fn(() => {
+        this.state = 'inactive';
+      });
+      requestData = jest.fn();
+      constructor(_s: MediaStream, _o?: { mimeType?: string }) {}
+    }
+
+    const promise = recordConfessional({
+      durationMs: 100,
+      stream: new MediaStream(),
+      MediaRecorderImpl: NoStopRecorder as unknown as typeof MediaRecorder,
+      now: () => 1000,
+    });
+
+    // duration + grace + 300ms force finish
+    await jest.advanceTimersByTimeAsync(100 + 2000 + 400);
+    const result = await promise;
+    expect(result.blob).toBeInstanceOf(Blob);
+    jest.useRealTimers();
+  });
+
+  it('rejects when start throws Error', async () => {
+    class BadStart {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable = null;
+      onstop = null;
+      onerror = null;
+      start = jest.fn(() => {
+        throw new Error('start failed');
+      });
+      stop = jest.fn();
+      constructor(_s: MediaStream, _o?: { mimeType?: string }) {}
+    }
+    await expect(
+      recordConfessional({
+        stream: new MediaStream(),
+        MediaRecorderImpl: BadStart as unknown as typeof MediaRecorder,
+      })
+    ).rejects.toThrow(/start failed/);
+  });
+
+  it('rejects when start throws non-Error', async () => {
+    class BadStart {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable = null;
+      onstop = null;
+      onerror = null;
+      start = jest.fn(() => {
+        // eslint-disable-next-line no-throw-literal
+        throw 'nope';
+      });
+      stop = jest.fn();
+      constructor(_s: MediaStream, _o?: { mimeType?: string }) {}
+    }
+    await expect(
+      recordConfessional({
+        stream: new MediaStream(),
+        MediaRecorderImpl: BadStart as unknown as typeof MediaRecorder,
+      })
+    ).rejects.toThrow(/MediaRecorder start failed/);
+  });
+
+  it('double settle is ignored after first resolve', async () => {
+    jest.useFakeTimers();
+    class DoubleStop {
+      static isTypeSupported = () => true;
+      state: 'inactive' | 'recording' = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((e: Event) => void) | null = null;
+      start = jest.fn(() => {
+        this.state = 'recording';
+      });
+      stop = jest.fn(() => {
+        this.state = 'inactive';
+        this.onstop?.();
+        this.onstop?.(); // second call
+      });
+      requestData = jest.fn();
+      constructor(_s: MediaStream, _o?: { mimeType?: string }) {}
+    }
+    const promise = recordConfessional({
+      durationMs: 50,
+      stream: new MediaStream(),
+      MediaRecorderImpl: DoubleStop as unknown as typeof MediaRecorder,
+      now: () => 0,
+    });
+    await jest.advanceTimersByTimeAsync(50);
+    const result = await promise;
+    expect(result.blob).toBeInstanceOf(Blob);
+    jest.useRealTimers();
   });
 
   it('stops owned stream when MediaRecorder constructor throws', async () => {
