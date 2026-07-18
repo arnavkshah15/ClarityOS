@@ -30,8 +30,9 @@ export type RiskLevel = 'low' | 'moderate' | 'high' | 'crisis';
 /** Tiered reduction stage in the contract model. */
 export type ReductionTier = 1 | 2 | 3 | 4 | 5;
 
-/** User profile attributes persisted in LocalStorage. */
+/** User profile attributes (Supabase profiles table / local fallback). */
 export interface UserProfile {
+  /** Local id or Supabase auth.users UUID */
   id: string;
   displayName: string;
   /** Primary habit the user is working to break. */
@@ -160,7 +161,12 @@ export type InterveneResponse =
 /** Standard API error envelope. */
 export interface ApiErrorBody {
   error: string;
-  code: 'MISSING_API_KEY' | 'INVALID_REQUEST' | 'AI_FAILURE' | 'PARSE_ERROR' | 'NETWORK';
+  code:
+    | 'MISSING_API_KEY'
+    | 'INVALID_REQUEST'
+    | 'AI_FAILURE'
+    | 'PARSE_ERROR'
+    | 'NETWORK';
 }
 
 /** Full Zustand store shape. */
@@ -175,6 +181,7 @@ export interface HabitState {
 }
 
 export interface HabitActions {
+  /** Load habit data from Supabase for the signed-in user. */
   hydrate: () => void;
   setProfile: (profile: UserProfile) => void;
   updateProfile: (partial: Partial<UserProfile>) => void;
@@ -185,7 +192,10 @@ export interface HabitActions {
   setLastExcuseAnalysis: (analysis: ExcuseAnalysis | null) => void;
   setLastContractAudit: (audit: ContractAudit | null) => void;
   recomputeMetrics: () => void;
+  /** Wipe memory + remote habit data (Settings reset). */
   resetAll: () => void;
+  /** Clear memory only after logout (keeps cloud data). */
+  clearSessionState: () => void;
 }
 
 export type HabitStore = HabitState & HabitActions;

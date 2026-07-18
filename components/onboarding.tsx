@@ -9,6 +9,11 @@
 import { useMemo, useState } from 'react';
 import { useHabitStore } from '@/store/habit-store';
 import { createId } from '@/lib/utils/id';
+import {
+  categoryLabel,
+  getCategoryMismatch,
+  suggestCategoryFromHabit,
+} from '@/lib/habit/category-match';
 import type { HabitCategory, ReductionTier } from '@/types/habit';
 
 type StepId = 'welcome' | 'habit' | 'goal' | 'timing' | 'ready';
@@ -86,6 +91,21 @@ export function Onboarding() {
     return Math.round(((i + 1) / STEPS.length) * 100);
   }, [step]);
 
+  const suggestedCategory = useMemo(
+    () => suggestCategoryFromHabit(primaryHabit),
+    [primaryHabit]
+  );
+
+  const applyHabitText = (text: string) => {
+    setPrimaryHabit(text);
+    setError(null);
+    const suggested = suggestCategoryFromHabit(text);
+    if (suggested) {
+      // Auto-pick the matching category so alcohol → Substance, not Screens
+      setCategory(suggested);
+    }
+  };
+
   const goNext = () => {
     setError(null);
     if (step === 'habit') {
@@ -95,6 +115,11 @@ export function Onboarding() {
       }
       if (!category) {
         setError('Pick a category so we can personalize support.');
+        return;
+      }
+      const mismatch = getCategoryMismatch(primaryHabit, category);
+      if (mismatch) {
+        setError(mismatch.message);
         return;
       }
     }
@@ -125,6 +150,12 @@ export function Onboarding() {
       setError('We still need your habit details.');
       return;
     }
+    const mismatch = getCategoryMismatch(primaryHabit, category);
+    if (mismatch) {
+      setStep('habit');
+      setError(mismatch.message);
+      return;
+    }
     setProfile({
       id: createId('user'),
       displayName: displayName.trim() || 'Friend',
@@ -151,7 +182,7 @@ export function Onboarding() {
           <div>
             <p className="section-kicker">ClarityOS</p>
             <p className="mt-1 text-sm text-clarity-muted">
-              Private setup · stays on this device
+              Private setup · synced to your account
             </p>
           </div>
           <p className="text-sm font-medium text-clarity-muted" aria-live="polite">
@@ -213,7 +244,7 @@ export function Onboarding() {
                 <span>
                   <strong className="text-clarity-text">See progress privately</strong>
                   <br />
-                  Logs stay in your browser — no account required
+                  Logs sync to your Supabase account, not shared with others
                 </span>
               </li>
             </ul>
@@ -242,28 +273,52 @@ export function Onboarding() {
               id="onboard-habit"
               className="input-field"
               value={primaryHabit}
-              onChange={(e) => setPrimaryHabit(e.target.value)}
+              onChange={(e) => applyHabitText(e.target.value)}
               placeholder="e.g. late-night doomscrolling, vaping, weekend drinking"
               autoFocus
               aria-required="true"
             />
 
             <p className="label-text mt-6">Category</p>
-            <p className="help-text">Helps the coach speak your language.</p>
+            <p className="help-text">
+              Must match what you wrote above (e.g. alcohol → Substance, not
+              Screens). We auto-select when we can.
+            </p>
+            {primaryHabit.trim() &&
+              suggestedCategory &&
+              category === suggestedCategory && (
+                <p
+                  className="mt-2 rounded-xl border border-clarity-primary/30 bg-clarity-primarySoft px-3 py-2 text-sm text-clarity-text"
+                  role="status"
+                >
+                  Suggested: {categoryLabel(suggestedCategory)} — based on “
+                  {primaryHabit.trim()}”
+                </p>
+              )}
             <ul className="mt-3 grid gap-2 sm:grid-cols-2" role="listbox" aria-label="Habit category">
               {CATEGORIES.map((c) => {
                 const selected = category === c.value;
+                const mismatch =
+                  selected && getCategoryMismatch(primaryHabit, c.value);
+                const recommended = suggestedCategory === c.value;
                 return (
                   <li key={c.value}>
                     <button
                       type="button"
                       role="option"
                       aria-selected={selected}
-                      onClick={() => setCategory(c.value)}
+                      onClick={() => {
+                        setCategory(c.value);
+                        setError(null);
+                      }}
                       className={`w-full rounded-2xl border px-4 py-3 text-left transition ${
                         selected
-                          ? 'border-clarity-primary bg-clarity-primarySoft shadow-soft'
-                          : 'border-clarity-border bg-clarity-elevated hover:border-clarity-primary/40'
+                          ? mismatch
+                            ? 'border-clarity-danger bg-clarity-dangerSoft shadow-soft'
+                            : 'border-clarity-primary bg-clarity-primarySoft shadow-soft'
+                          : recommended
+                            ? 'border-clarity-primary/50 bg-clarity-elevated hover:border-clarity-primary/40'
+                            : 'border-clarity-border bg-clarity-elevated hover:border-clarity-primary/40'
                       }`}
                     >
                       <span className="text-lg" aria-hidden>
@@ -271,6 +326,11 @@ export function Onboarding() {
                       </span>
                       <span className="mt-1 block font-semibold text-clarity-text">
                         {c.label}
+                        {recommended && (
+                          <span className="ml-2 text-xs font-medium text-clarity-primary">
+                            Best match
+                          </span>
+                        )}
                       </span>
                       <span className="mt-0.5 block text-xs text-clarity-muted">
                         {c.hint}

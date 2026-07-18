@@ -5,9 +5,14 @@
  * First-run setup lives in Onboarding; this is for edits later.
  */
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useHabitStore } from '@/store/habit-store';
 import { createId } from '@/lib/utils/id';
+import {
+  categoryLabel,
+  getCategoryMismatch,
+  suggestCategoryFromHabit,
+} from '@/lib/habit/category-match';
 import type { HabitCategory, ReductionTier } from '@/types/habit';
 
 const CATEGORIES: { value: HabitCategory; label: string }[] = [
@@ -18,7 +23,15 @@ const CATEGORIES: { value: HabitCategory; label: string }[] = [
   { value: 'other', label: 'Other' },
 ];
 
-export function ProfileSetup() {
+export interface ProfileSetupProps {
+  accountEmail?: string | null;
+  onSignOut?: () => void | Promise<void>;
+}
+
+export function ProfileSetup({
+  accountEmail = null,
+  onSignOut,
+}: ProfileSetupProps = {}) {
   const profile = useHabitStore((s) => s.profile);
   const setProfile = useHabitStore((s) => s.setProfile);
   const resetAll = useHabitStore((s) => s.resetAll);
@@ -33,10 +46,23 @@ export function ProfileSetup() {
   );
   const [saved, setSaved] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const suggestedCategory = useMemo(
+    () => suggestCategoryFromHabit(primaryHabit),
+    [primaryHabit]
+  );
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!primaryHabit.trim()) return;
+    const mismatch = getCategoryMismatch(primaryHabit, category);
+    if (mismatch) {
+      setError(mismatch.message);
+      setSaved(false);
+      return;
+    }
+    setError(null);
     setProfile({
       id: profile?.id ?? createId('user'),
       displayName: displayName.trim() || 'Friend',
@@ -53,12 +79,37 @@ export function ProfileSetup() {
 
   return (
     <div className="space-y-6">
+      {(accountEmail || onSignOut) && (
+        <section className="card" aria-labelledby="account-heading">
+          <h2 id="account-heading" className="text-lg font-semibold">
+            Account
+          </h2>
+          {accountEmail && (
+            <p className="help-text mt-1">
+              Signed in as{' '}
+              <span className="font-medium text-clarity-text">{accountEmail}</span>
+            </p>
+          )}
+          {onSignOut && (
+            <button
+              type="button"
+              className="btn-secondary mt-4"
+              onClick={() => void onSignOut()}
+              aria-label="Log out"
+            >
+              Log out
+            </button>
+          )}
+        </section>
+      )}
+
       <section className="card" aria-labelledby="profile-setup-heading">
         <h2 id="profile-setup-heading" className="sr-only">
           Settings
         </h2>
         <p className="help-text">
-          Stored only on this device. Never sold or synced to a remote database.
+          Profile and logs sync to your Supabase account (private to you via
+          RLS). Category must match the habit you name.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -90,7 +141,11 @@ export function ProfileSetup() {
               value={primaryHabit}
               onChange={(e) => {
                 setSaved(false);
-                setPrimaryHabit(e.target.value);
+                setError(null);
+                const text = e.target.value;
+                setPrimaryHabit(text);
+                const suggested = suggestCategoryFromHabit(text);
+                if (suggested) setCategory(suggested);
               }}
               className="input-field"
               placeholder="e.g. evening smoking, doomscrolling"
@@ -103,11 +158,15 @@ export function ProfileSetup() {
             <label htmlFor="habit-category" className="label-text">
               Category
             </label>
+            <p className="help-text !mt-0 mb-1">
+              Must match the habit (alcohol → Substance, not Screens).
+            </p>
             <select
               id="habit-category"
               value={category}
               onChange={(e) => {
                 setSaved(false);
+                setError(null);
                 setCategory(e.target.value as HabitCategory);
               }}
               className="input-field"
@@ -116,10 +175,26 @@ export function ProfileSetup() {
               {CATEGORIES.map((c) => (
                 <option key={c.value} value={c.value}>
                   {c.label}
+                  {suggestedCategory === c.value ? ' (best match)' : ''}
                 </option>
               ))}
             </select>
+            {suggestedCategory && category === suggestedCategory && (
+              <p className="mt-1 text-xs text-clarity-muted">
+                Matched to {categoryLabel(suggestedCategory)} from your habit
+                text.
+              </p>
+            )}
           </div>
+
+          {error && (
+            <p
+              role="alert"
+              className="rounded-xl border border-clarity-danger/40 bg-clarity-dangerSoft px-3 py-2 text-sm text-clarity-danger"
+            >
+              {error}
+            </p>
+          )}
 
           <div>
             <label htmlFor="profile-goal" className="label-text">
@@ -162,7 +237,7 @@ export function ProfileSetup() {
 
           {saved && (
             <p className="text-sm text-clarity-success" role="status">
-              Saved on this device.
+              Saved to your account.
             </p>
           )}
         </form>
@@ -171,8 +246,8 @@ export function ProfileSetup() {
       <section className="card border-clarity-danger/20">
         <h3 className="font-semibold text-clarity-text">Start over</h3>
         <p className="help-text">
-          Clears your profile and logs from this browser and returns you to the
-          welcome setup.
+          Deletes your profile and urge logs from Supabase and returns you to
+          setup.
         </p>
         {!confirmReset ? (
           <button
@@ -180,7 +255,7 @@ export function ProfileSetup() {
             className="btn-secondary mt-4 border-clarity-danger/40 text-clarity-danger"
             onClick={() => setConfirmReset(true)}
           >
-            Reset all local data
+            Reset all data
           </button>
         ) : (
           <div className="mt-4 flex flex-wrap gap-2">

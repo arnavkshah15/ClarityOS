@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { callIntervene, ApiClientError } from '@/lib/api/client';
 import { useHabitStore } from '@/store/habit-store';
+import { GameHub } from '@/components/game-hub';
 import type { FrictionPayload } from '@/types/habit';
 
 export interface GenerativeFrictionProps {
@@ -20,6 +21,8 @@ export interface GenerativeFrictionProps {
   onContinue?: () => void;
   /** Called when user chooses an alternative action. */
   onAlternative?: (action: string) => void;
+  /** Open full-screen distract game (optional). */
+  onOpenDistract?: () => void;
 }
 
 /**
@@ -62,6 +65,7 @@ export function GenerativeFriction(props: GenerativeFrictionProps) {
   const interveneFn = props.interveneFn ? props.interveneFn : callIntervene;
   const onContinue = props.onContinue;
   const onAlternative = props.onAlternative;
+  const onOpenDistract = props.onOpenDistract;
 
   const profile = useHabitStore((s) => s.profile);
   const lastFriction = useHabitStore((s) => s.lastFriction);
@@ -78,6 +82,7 @@ export function GenerativeFriction(props: GenerativeFrictionProps) {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [unlocked, setUnlocked] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
+  const [showGame, setShowGame] = useState(false);
 
   const loadFriction = useCallback(async () => {
     setLoading(true);
@@ -191,8 +196,42 @@ export function GenerativeFriction(props: GenerativeFrictionProps) {
             </div>
           ) : (
             <p className="rounded-xl bg-clarity-successSoft px-4 py-3 text-sm text-clarity-success" role="status">
-              You created space. Pick what helps next.
+              You created space. Pick what helps next — a short game can ride out the rest of the wave.
             </p>
+          )}
+
+          {unlocked && (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                className="btn-primary flex-1"
+                onClick={() => {
+                  setShowGame(true);
+                  setAcknowledged(true);
+                }}
+                aria-label="Play a quick distraction game"
+              >
+                Play a short game
+              </button>
+              {onOpenDistract && (
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  onClick={() => {
+                    setAcknowledged(true);
+                    onOpenDistract();
+                  }}
+                >
+                  Open full game screen
+                </button>
+              )}
+            </div>
+          )}
+
+          {showGame && unlocked && (
+            <div className="rounded-2xl border border-clarity-borderSoft bg-clarity-card p-4">
+              <GameHub compact />
+            </div>
           )}
 
           <ul className="space-y-2" aria-label="Alternative actions">

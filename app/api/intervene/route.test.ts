@@ -5,18 +5,18 @@
 import { NextRequest } from 'next/server';
 import { GET, POST } from '@/app/api/intervene/route';
 import { parseInterveneBody } from '@/lib/api/validate-intervene';
-import * as gemini from '@/lib/ai/gemini';
+import * as groq from '@/lib/ai/groq';
 
-jest.mock('@/lib/ai/gemini', () => {
-  const actual = jest.requireActual('@/lib/ai/gemini');
+jest.mock('@/lib/ai/groq', () => {
+  const actual = jest.requireActual('@/lib/ai/groq');
   return {
     ...actual,
     generateIntervention: jest.fn(),
   };
 });
 
-const generateIntervention = gemini.generateIntervention as jest.MockedFunction<
-  typeof gemini.generateIntervention
+const generateIntervention = groq.generateIntervention as jest.MockedFunction<
+  typeof groq.generateIntervention
 >;
 
 function postRequest(body: unknown): NextRequest {
@@ -180,24 +180,22 @@ describe('POST /api/intervene', () => {
     expect(res.headers.get('X-RateLimit-Limit')).toBe('60');
   });
 
-  it('maps GeminiConfigError to 503', async () => {
-    generateIntervention.mockRejectedValue(new gemini.GeminiConfigError());
+  it('maps AiConfigError to 503', async () => {
+    generateIntervention.mockRejectedValue(new groq.AiConfigError());
     const res = await POST(postRequest({ mode: 'friction' }));
     expect(res.status).toBe(503);
     expect((await res.json()).code).toBe('MISSING_API_KEY');
   });
 
-  it('maps GeminiParseError to 502', async () => {
-    generateIntervention.mockRejectedValue(
-      new gemini.GeminiParseError('bad json')
-    );
+  it('maps AiParseError to 502', async () => {
+    generateIntervention.mockRejectedValue(new groq.AiParseError('bad json'));
     const res = await POST(postRequest({ mode: 'friction' }));
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe('PARSE_ERROR');
   });
 
-  it('maps GeminiAiError to 502', async () => {
-    generateIntervention.mockRejectedValue(new gemini.GeminiAiError('down'));
+  it('maps AiFailureError to 502', async () => {
+    generateIntervention.mockRejectedValue(new groq.AiFailureError('down'));
     const res = await POST(postRequest({ mode: 'friction' }));
     expect(res.status).toBe(502);
     expect((await res.json()).code).toBe('AI_FAILURE');

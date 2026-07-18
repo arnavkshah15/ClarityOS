@@ -1,15 +1,16 @@
 'use client';
 
 /**
- * App shell with gated onboarding and plain-language navigation.
- *
- * Flow:
- * 1. Hydrate store from LocalStorage
- * 2. If no habit set → full-screen Onboarding wizard
- * 3. Else → Today home + tools (check-in, pause, excuses, plan, settings)
+ * App shell:
+ * 1. Supabase must be configured (no LocalStorage habit mode)
+ * 2. Require login/signup
+ * 3. Hydrate habit data from Supabase
+ * 4. Onboarding if no habit
+ * 5. Main app
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
 import { useHabitStore } from '@/store/habit-store';
 import { Onboarding, isOnboardingComplete } from '@/components/onboarding';
 import { HomeDashboard, type AppView } from '@/components/home-dashboard';
@@ -18,12 +19,21 @@ import { GenerativeFriction } from '@/components/generative-friction';
 import { ExcuseVectoring } from '@/components/excuse-vectoring';
 import { ContractGuardrails } from '@/components/contract-guardrails';
 import { ProfileSetup } from '@/components/profile-setup';
+import { GameHub } from '@/components/game-hub';
+import { AuthForm } from '@/components/auth-form';
 import { PwaRegister } from '@/components/pwa-register';
+import { isSupabaseConfigured } from '@/lib/supabase/client';
+import {
+  getCurrentSession,
+  signOut,
+  subscribeToAuth,
+} from '@/lib/supabase/auth';
 
 const NAV: { id: AppView; label: string; short: string }[] = [
   { id: 'home', label: 'Today', short: 'Today' },
   { id: 'checkin', label: 'Check-in', short: 'Urge' },
   { id: 'pause', label: 'Pause', short: 'Pause' },
+  { id: 'distract', label: 'Game', short: 'Game' },
   { id: 'excuses', label: 'Excuses', short: 'Excuses' },
   { id: 'plan', label: 'Plan', short: 'Plan' },
   { id: 'settings', label: 'Settings', short: 'You' },
@@ -43,6 +53,11 @@ const VIEW_META: Record<
     blurb:
       'A cognitive speedbump for high-risk windows. Sit with the prompt before you act.',
   },
+  distract: {
+    title: 'Distract & wait',
+    blurb:
+      'Three short offline games — tic-tac-toe, memory match, and sequence memory. One round to ride out a craving wave, not chase a high score.',
+  },
   excuses: {
     title: 'Challenge excuses',
     blurb:
@@ -55,19 +70,143 @@ const VIEW_META: Record<
   },
   settings: {
     title: 'Settings',
-    blurb: 'Update your habit, goal, and high-risk hours. Everything stays on this device.',
+    blurb:
+      'Update your habit and goal. Profile and logs are stored in your Supabase account — not in LocalStorage.',
   },
 };
+
+function SetupRequired() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-clarity-bg px-4 text-clarity-text">
+      <div className="card max-w-md text-center">
+        <p className="section-kicker">ClarityOS</p>
+        <h1 className="mt-2 text-xl font-bold tracking-tight">
+          Supabase setup required
+        </h1>
+        <p className="help-text mt-3 text-left">
+          User data is stored only in Supabase. Add these to{' '}
+          <code className="text-clarity-text">.env</code> (or{' '}
+          <code className="text-clarity-text">.env.local</code>), then restart{' '}
+          <code className="text-clarity-text">npm run dev</code>:
+        </p>
+        <ul className="mt-3 list-inside list-disc text-left text-sm text-clarity-muted">
+          <li>
+            <code className="text-clarity-text">NEXT_PUBLIC_SUPABASE_URL</code>
+          </li>
+          <li>
+            <code className="text-clarity-text">
+              NEXT_PUBLIC_SUPABASE_ANON_KEY
+            </code>{' '}
+            or{' '}
+            <code className="text-clarity-text">
+              NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+            </code>
+          </li>
+        </ul>
+        <p className="help-text mt-3 text-left">
+          Run <code className="text-clarity-text">supabase/schema.sql</code> in
+          the Supabase SQL editor so profiles and urge_logs tables exist.
+        </p>
+      </div>
+    </div>
+  );
+}
 
 export function AppShell() {
   const hydrate = useHabitStore((s) => s.hydrate);
   const isHydrated = useHabitStore((s) => s.isHydrated);
   const profile = useHabitStore((s) => s.profile);
+  const clearSessionState = useHabitStore((s) => s.clearSessionState);
   const [view, setView] = useState<AppView>('home');
 
+  const [supabaseReady, setSupabaseReady] = useState(false);
+  const [configured, setConfigured] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+
   useEffect(() => {
+    const ok = isSupabaseConfigured();
+    setConfigured(ok);
+    setSupabaseReady(true);
+
+    if (!ok) {
+      setAuthReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const s = await getCurrentSession();
+      if (!cancelled) {
+        setSession(s);
+        setAuthReady(true);
+      }
+    })();
+
+    const unsub = subscribeToAuth((s) => {
+      setSession(s);
+      setAuthReady(true);
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  // Load habit data only when logged in
+  useEffect(() => {
+    if (!authReady || !configured || !session) return;
     hydrate();
+  }, [authReady, configured, session, hydrate]);
+
+  const handleAuthSuccess = useCallback(() => {
+    void getCurrentSession().then((s) => {
+      setSession(s);
+      useHabitStore.setState({ isHydrated: false });
+      hydrate();
+    });
   }, [hydrate]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut();
+    clearSessionState();
+    setSession(null);
+    setView('home');
+  }, [clearSessionState]);
+
+  if (!supabaseReady || !authReady) {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center bg-clarity-bg text-clarity-text"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="text-center">
+          <p className="section-kicker">ClarityOS</p>
+          <p className="mt-3 text-clarity-muted">Checking your session…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!configured) {
+    return (
+      <>
+        <PwaRegister />
+        <SetupRequired />
+      </>
+    );
+  }
+
+  if (!session) {
+    return (
+      <>
+        <PwaRegister />
+        <AuthForm onSuccess={handleAuthSuccess} />
+      </>
+    );
+  }
 
   if (!isHydrated) {
     return (
@@ -84,7 +223,6 @@ export function AppShell() {
     );
   }
 
-  // Gate: no main app until habit is defined
   if (!isOnboardingComplete(profile)) {
     return (
       <>
@@ -95,6 +233,7 @@ export function AppShell() {
   }
 
   const meta = view !== 'home' ? VIEW_META[view] : null;
+  const email = session.user?.email;
 
   return (
     <div className="flex min-h-screen flex-col bg-clarity-bg text-clarity-text">
@@ -106,7 +245,6 @@ export function AppShell() {
         Skip to main content
       </a>
 
-      {/* Top bar */}
       <header className="sticky top-0 z-20 border-b border-clarity-borderSoft/80 bg-clarity-bg/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-shell items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
@@ -118,17 +256,23 @@ export function AppShell() {
               </span>
             </p>
           </div>
-          <button
-            type="button"
-            className="btn-ghost !min-h-0 shrink-0 !px-3 !py-2 text-xs"
-            onClick={() => setView('settings')}
-            aria-label="Open settings"
-          >
-            Settings
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {email && (
+              <span className="hidden max-w-[140px] truncate text-xs text-clarity-faint sm:inline">
+                {email}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn-ghost !min-h-0 !px-3 !py-2 text-xs"
+              onClick={() => setView('settings')}
+              aria-label="Open settings"
+            >
+              Settings
+            </button>
+          </div>
         </div>
 
-        {/* Desktop / tablet nav */}
         <nav
           className="mx-auto hidden max-w-shell gap-1 overflow-x-auto px-4 pb-3 sm:flex"
           aria-label="Primary"
@@ -174,20 +318,28 @@ export function AppShell() {
         )}
 
         {view === 'home' && <HomeDashboard onNavigate={setView} />}
-        {view === 'checkin' && <UrgeDashboard />}
+        {view === 'checkin' && (
+          <UrgeDashboard onOpenDistract={() => setView('distract')} />
+        )}
         {view === 'pause' && (
           <GenerativeFriction
             forceShow
             onContinue={() => setView('home')}
             onAlternative={() => setView('home')}
+            onOpenDistract={() => setView('distract')}
           />
         )}
+        {view === 'distract' && <GameHub />}
         {view === 'excuses' && <ExcuseVectoring />}
         {view === 'plan' && <ContractGuardrails />}
-        {view === 'settings' && <ProfileSetup />}
+        {view === 'settings' && (
+          <ProfileSetup
+            accountEmail={email ?? null}
+            onSignOut={handleSignOut}
+          />
+        )}
       </main>
 
-      {/* Mobile bottom nav */}
       <nav
         className="fixed bottom-0 left-0 right-0 z-20 border-t border-clarity-borderSoft bg-clarity-surface/95 backdrop-blur-md sm:hidden"
         aria-label="Mobile primary"
@@ -222,7 +374,8 @@ export function AppShell() {
       </nav>
 
       <footer className="hidden border-t border-clarity-borderSoft py-5 text-center text-xs text-clarity-faint sm:block">
-        Privacy-first · Data stays in your browser · Not a substitute for professional care
+        Privacy-first · Data synced to your Supabase account · Not a substitute
+        for professional care
       </footer>
     </div>
   );

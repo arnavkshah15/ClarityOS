@@ -1,7 +1,7 @@
 # ClarityOS
 
 > **GenAI-powered Web App for Breaking Bad Habits & Addiction**  
-> Privacy-first Progressive Web App that helps users reduce or overcome harmful habits through intelligent nudges, personalized tracking, adaptive CBT coaching, and multimodal support mechanisms — powered by **Gemini 2.5 Flash**.
+> Privacy-first Progressive Web App that helps users reduce or overcome harmful habits through intelligent nudges, personalized tracking, adaptive CBT coaching, and multimodal support mechanisms — powered by **Groq** (`llama-3.3-70b-versatile`).
 
 ---
 
@@ -42,8 +42,8 @@ Build a GenAI-powered solution that helps users reduce or overcome harmful habit
 ## Stack
 
 - **Next.js 14+** (App Router) · **TypeScript** (strict) · **Tailwind CSS**
-- **Zustand** + manual LocalStorage persistence (no remote DB for user logs)
-- **Gemini 2.5 Flash** via secure serverless route (`/api/intervene`)
+- **Zustand** + **Supabase** (profiles + urge logs; LocalStorage fallback if unset)
+- **Groq** chat (`llama-3.3-70b-versatile`) via secure serverless route (`/api/intervene`)
 - **Jest 29** + **React Testing Library** · 238 tests · 100% coverage
 - **PWA**: `manifest.json` + service worker (`public/sw.js`)
 
@@ -51,8 +51,9 @@ Build a GenAI-powered solution that helps users reduce or overcome harmful habit
 
 ## Security
 
-- `GEMINI_API_KEY` is **server-only** (`process.env.GEMINI_API_KEY`)
-- Zero client-side Gemini calls — all AI traffic proxies through `/api/intervene`
+- `GROQ_API_KEY` is **server-only** (`process.env.GROQ_API_KEY`)
+- Zero client-side Groq calls — all AI traffic proxies through `/api/intervene`
+- Supabase: only the **anon** key is public; **RLS** ensures each user only reads/writes their own `profiles` + `urge_logs`
 - Markdown fences are stripped before `JSON.parse` on model output
 - API route validates + type-checks all incoming bodies before forwarding to Gemini
 - Rate-limit and CSP headers on all API responses
@@ -63,9 +64,38 @@ Build a GenAI-powered solution that helps users reduce or overcome harmful habit
 
 ```bash
 npm install
-cp .env.example .env.local   # or create .env with your key
-# Add your key from https://aistudio.google.com/apikey
-GEMINI_API_KEY=your_key_here
+cp .env.example .env.local
+```
+
+### 1. Groq (AI coaching — replaces Gemini)
+
+```env
+GROQ_API_KEY=your_groq_key     # https://console.groq.com/keys
+# GROQ_MODEL=llama-3.3-70b-versatile
+```
+
+```bash
+export GROQ_API_KEY=<your-api-key-here>
+```
+
+Coaching uses Groq chat (`llama-3.3-70b-versatile` by default). No Prompt Guard.
+
+### 2. Supabase (user data)
+
+1. Create a project at [supabase.com](https://supabase.com)
+2. **SQL Editor** → paste and run `supabase/schema.sql`
+3. **Authentication → Providers** → enable **Email** (email + password)  
+   Optional: turn off “Confirm email” under Auth settings while developing.
+4. **Project Settings → API** → copy URL + `anon` key:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_REF.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+```
+
+Without Supabase env vars, the app still runs and stores data in **LocalStorage** (useful for tests / quick demos). With Supabase set, data loads from the cloud; any existing LocalStorage profile is **migrated once** if the remote profile is empty.
+
+```bash
 npm run dev
 ```
 

@@ -1,6 +1,7 @@
 /**
- * Zustand store with LocalStorage persistence.
- * No remote database — privacy-first for behavioral health data.
+ * Zustand habit store — Supabase is the only persistence for user data.
+ * Session tokens still use browser storage via the Supabase client (auth only).
+ * Habit profile, logs, and AI cache are never written to LocalStorage.
  */
 
 import { create } from 'zustand';
@@ -15,81 +16,66 @@ import {
   type UserProfile,
 } from '@/types/habit';
 import { createId } from '@/lib/utils/id';
+import {
+  getSupabaseBrowserClient,
+  isSupabaseConfigured,
+} from '@/lib/supabase/client';
+import {
+  deleteAllUserData,
+  deleteUrgeLog,
+  ensureAuthUser,
+  fetchHabitSnapshot,
+  insertUrgeLog,
+  patchUrgeLog,
+  updateAiCache,
+  upsertProfile,
+} from '@/lib/supabase/data';
 
-export const STORAGE_KEY = 'clarityos-habit-v1';
+/** Active Supabase user id after a successful hydrate. */
+let supabaseUserId: string | null = null;
 
-interface PersistedSlice {
-  profile: UserProfile | null;
-  logs: UrgeLog[];
-  lastFriction: FrictionPayload | null;
-  lastExcuseAnalysis: ExcuseAnalysis | null;
-  lastContractAudit: ContractAudit | null;
+export function getSupabaseUserId(): string | null {
+  return supabaseUserId;
 }
 
-/** Resolve storage; null when unavailable (SSR / private mode without localStorage). */
-export function getStorage(
-  storage?: Storage | null
-): Storage | null {
-  if (storage !== undefined) return storage;
-  try {
-    if (typeof localStorage === 'undefined') return null;
-    return localStorage;
-  } catch {
-    return null;
-  }
+export function __setSupabaseUserIdForTests(id: string | null): void {
+  supabaseUserId = id;
 }
 
-/** Load persisted state; returns null if missing/corrupt. */
-export function loadPersistedState(
-  storage?: Storage | null
-): PersistedSlice | null {
-  const store = getStorage(storage);
-  if (!store) return null;
-  try {
-    const raw = store.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as PersistedSlice;
-    if (!parsed || typeof parsed !== 'object') return null;
-    return {
-      profile: parsed.profile ?? null,
-      logs: Array.isArray(parsed.logs) ? parsed.logs : [],
-      lastFriction: parsed.lastFriction ?? null,
-      lastExcuseAnalysis: parsed.lastExcuseAnalysis ?? null,
-      lastContractAudit: parsed.lastContractAudit ?? null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Persist a slice of store state to LocalStorage. */
-export function persistState(
-  slice: PersistedSlice,
-  storage?: Storage | null
-): void {
-  const store = getStorage(storage);
-  if (!store) return;
-  try {
-    store.setItem(STORAGE_KEY, JSON.stringify(slice));
-  } catch {
-    // QuotaExceeded or private mode — fail silently; in-memory still works
-  }
-}
-
-function toPersisted(state: {
-  profile: UserProfile | null;
-  logs: UrgeLog[];
-  lastFriction: FrictionPayload | null;
-  lastExcuseAnalysis: ExcuseAnalysis | null;
-  lastContractAudit: ContractAudit | null;
-}): PersistedSlice {
+function emptyHydrated(): Partial<HabitStore> {
   return {
-    profile: state.profile,
-    logs: state.logs,
-    lastFriction: state.lastFriction,
-    lastExcuseAnalysis: state.lastExcuseAnalysis,
-    lastContractAudit: state.lastContractAudit,
+    profile: null,
+    logs: [],
+    metrics: createDefaultMetrics(),
+    lastFriction: null,
+    lastExcuseAnalysis: null,
+    lastContractAudit: null,
+    isHydrated: true,
   };
+}
+
+async function syncProfileToRemote(get: () => HabitStore): Promise<void> {
+  const client = getSupabaseBrowserClient();
+  const userId = supabaseUserId;
+  const profile = get().profile;
+  if (!client || !userId || !profile) return;
+
+  const withUserId = { ...profile, id: userId };
+  await upsertProfile(client, userId, withUserId, {
+    lastFriction: get().lastFriction,
+    lastExcuseAnalysis: get().lastExcuseAnalysis,
+    lastContractAudit: get().lastContractAudit,
+  });
+}
+
+/** Drop any leftover habit blob from older LocalStorage-based builds. */
+function purgeLegacyLocalHabitBlob(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.removeItem('clarityos-habit-v1');
+  } catch {
+    // private mode / blocked storage
+  }
 }
 
 export const useHabitStore = create<HabitStore>((set, get) => ({
@@ -102,29 +88,68 @@ export const useHabitStore = create<HabitStore>((set, get) => ({
   isHydrated: false,
 
   hydrate: () => {
-    const persisted = loadPersistedState();
-    if (persisted) {
+    purgeLegacyLocalHabitBlob();
+
+    if (typeof window === 'undefined') {
+      set(emptyHydrated());
+      return;
+    }
+
+    if (!isSupabaseConfigured()) {
+      supabaseUserId = null;
+      set(emptyHydrated());
+      return;
+    }
+
+    void (async () => {
+      const client = getSupabaseBrowserClient();
+      if (!client) {
+        supabaseUserId = null;
+        set(emptyHydrated());
+        return;
+      }
+
+      const auth = await ensureAuthUser(client);
+      if (!('userId' in auth)) {
+        // Not signed in — shell shows login; do not load any local habit data
+        supabaseUserId = null;
+        set(emptyHydrated());
+        return;
+      }
+
+      supabaseUserId = auth.userId;
+      const snap = await fetchHabitSnapshot(client, auth.userId);
+      if ('error' in snap) {
+        console.warn('[ClarityOS] Supabase load failed:', snap.error);
+        set(emptyHydrated());
+        return;
+      }
+
       set({
-        ...persisted,
-        metrics: computeMetrics(persisted.logs),
+        profile: snap.profile,
+        logs: snap.logs,
+        lastFriction: snap.lastFriction,
+        lastExcuseAnalysis: snap.lastExcuseAnalysis,
+        lastContractAudit: snap.lastContractAudit,
+        metrics: computeMetrics(snap.logs),
         isHydrated: true,
       });
-    } else {
-      set({ isHydrated: true });
-    }
+    })();
   },
 
   setProfile: (profile) => {
-    set({ profile });
-    persistState(toPersisted(get()));
+    const userId = supabaseUserId;
+    const next = userId ? { ...profile, id: userId } : profile;
+    set({ profile: next });
+    void syncProfileToRemote(get);
   },
 
   updateProfile: (partial) => {
     const current = get().profile;
+    const userId = supabaseUserId;
     if (!current) {
-      // Create a minimal profile if none exists
       const next: UserProfile = {
-        id: partial.id ?? 'user-local',
+        id: userId ?? partial.id ?? 'user-pending',
         displayName: partial.displayName ?? 'Friend',
         primaryHabit: partial.primaryHabit ?? '',
         category: partial.category ?? 'other',
@@ -136,9 +161,15 @@ export const useHabitStore = create<HabitStore>((set, get) => ({
       };
       set({ profile: next });
     } else {
-      set({ profile: { ...current, ...partial } });
+      set({
+        profile: {
+          ...current,
+          ...partial,
+          id: userId ?? current.id,
+        },
+      });
     }
-    persistState(toPersisted(get()));
+    void syncProfileToRemote(get);
   },
 
   addLog: (logInput) => {
@@ -155,7 +186,12 @@ export const useHabitStore = create<HabitStore>((set, get) => ({
     };
     const logs = [...get().logs, log];
     set({ logs, metrics: computeMetrics(logs) });
-    persistState(toPersisted(get()));
+
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void insertUrgeLog(client, userId, log);
+    }
   },
 
   updateLog: (id, partial) => {
@@ -163,55 +199,73 @@ export const useHabitStore = create<HabitStore>((set, get) => ({
       l.id === id ? { ...l, ...partial } : l
     );
     set({ logs, metrics: computeMetrics(logs) });
-    persistState(toPersisted(get()));
+
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void patchUrgeLog(client, userId, id, partial);
+    }
   },
 
   removeLog: (id) => {
     const logs = get().logs.filter((l) => l.id !== id);
     set({ logs, metrics: computeMetrics(logs) });
-    persistState(toPersisted(get()));
+
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void deleteUrgeLog(client, userId, id);
+    }
   },
 
   setLastFriction: (friction) => {
     set({ lastFriction: friction });
-    persistState(toPersisted(get()));
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void updateAiCache(client, userId, { lastFriction: friction });
+    }
   },
 
   setLastExcuseAnalysis: (analysis) => {
     set({ lastExcuseAnalysis: analysis });
-    persistState(toPersisted(get()));
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void updateAiCache(client, userId, { lastExcuseAnalysis: analysis });
+    }
   },
 
   setLastContractAudit: (audit) => {
     set({ lastContractAudit: audit });
-    persistState(toPersisted(get()));
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void updateAiCache(client, userId, { lastContractAudit: audit });
+    }
   },
 
   recomputeMetrics: () => {
     set({ metrics: computeMetrics(get().logs) });
   },
 
+  /**
+   * Wipe habit data in memory and (when signed in) in Supabase.
+   * Used by Settings “reset”. Sign-out should call clearSessionState instead.
+   */
   resetAll: () => {
-    set({
-      profile: null,
-      logs: [],
-      metrics: createDefaultMetrics(),
-      lastFriction: null,
-      lastExcuseAnalysis: null,
-      lastContractAudit: null,
-      isHydrated: true,
-    });
-    clearPersistedState();
+    const client = getSupabaseBrowserClient();
+    const userId = supabaseUserId;
+    if (client && userId) {
+      void deleteAllUserData(client, userId);
+    }
+    supabaseUserId = null;
+    set(emptyHydrated());
+  },
+
+  /** Clear in-memory habit state without deleting remote rows (logout). */
+  clearSessionState: () => {
+    supabaseUserId = null;
+    set(emptyHydrated());
   },
 }));
-
-/** Remove persisted slice; swallows storage errors. */
-export function clearPersistedState(storage?: Storage | null): void {
-  const store = getStorage(storage);
-  if (!store) return;
-  try {
-    store.removeItem(STORAGE_KEY);
-  } catch {
-    // ignore private-mode / blocked storage
-  }
-}

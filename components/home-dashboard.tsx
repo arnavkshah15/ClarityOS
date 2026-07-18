@@ -16,6 +16,7 @@ export type AppView =
   | 'home'
   | 'checkin'
   | 'pause'
+  | 'distract'
   | 'excuses'
   | 'plan'
   | 'settings';
@@ -44,6 +45,13 @@ const TOOLS: {
     description: 'A forced slow-down with reflection prompts and alternatives.',
     when: 'Use in high-risk hours or before a slip',
     accent: 'border-l-clarity-warning',
+  },
+  {
+    id: 'distract',
+    title: 'Quick games (distract)',
+    description: 'Tic-tac-toe, memory match, or sequence — wait out the urge wave.',
+    when: 'Use when you need 1–2 minutes of focus elsewhere',
+    accent: 'border-l-clarity-accent',
   },
   {
     id: 'excuses',
@@ -253,6 +261,11 @@ export function HomeDashboard({ onNavigate }: HomeDashboardProps) {
           </li>
           <li>If you catch yourself rationalizing, use Challenge excuses.</li>
           <li>In tough hours, open a Pause moment and wait out the timer.</li>
+          <li>
+            Need a minute of focus elsewhere? Open{' '}
+            <strong className="text-clarity-text">Games</strong> (tic-tac-toe,
+            memory, or sequence).
+          </li>
           <li>Once a week, open My recovery plan and adjust your target.</li>
         </ol>
       </section>

@@ -1,172 +1,77 @@
 import {
-  STORAGE_KEY,
-  clearPersistedState,
-  getStorage,
-  loadPersistedState,
-  persistState,
+  __setSupabaseUserIdForTests,
   useHabitStore,
 } from '@/store/habit-store';
 import { createEmptyProfile } from '@/types/habit';
 
-describe('loadPersistedState / persistState', () => {
+jest.mock('@/lib/supabase/client', () => ({
+  isSupabaseConfigured: jest.fn(() => false),
+  getSupabaseBrowserClient: jest.fn(() => null),
+}));
+
+jest.mock('@/lib/supabase/data', () => ({
+  ensureAuthUser: jest.fn(),
+  fetchHabitSnapshot: jest.fn(),
+  upsertProfile: jest.fn(async () => ({})),
+  insertUrgeLog: jest.fn(async () => ({})),
+  patchUrgeLog: jest.fn(async () => ({})),
+  deleteUrgeLog: jest.fn(async () => ({})),
+  deleteAllUserData: jest.fn(async () => ({})),
+  updateAiCache: jest.fn(async () => ({})),
+}));
+
+import { isSupabaseConfigured, getSupabaseBrowserClient } from '@/lib/supabase/client';
+import {
+  ensureAuthUser,
+  fetchHabitSnapshot,
+  insertUrgeLog,
+  upsertProfile,
+  deleteAllUserData,
+} from '@/lib/supabase/data';
+
+const mockIsConfigured = isSupabaseConfigured as jest.MockedFunction<
+  typeof isSupabaseConfigured
+>;
+const mockGetClient = getSupabaseBrowserClient as jest.MockedFunction<
+  typeof getSupabaseBrowserClient
+>;
+const mockEnsureAuth = ensureAuthUser as jest.MockedFunction<typeof ensureAuthUser>;
+const mockFetchSnap = fetchHabitSnapshot as jest.MockedFunction<
+  typeof fetchHabitSnapshot
+>;
+const mockInsertLog = insertUrgeLog as jest.MockedFunction<typeof insertUrgeLog>;
+const mockUpsert = upsertProfile as jest.MockedFunction<typeof upsertProfile>;
+const mockDeleteAll = deleteAllUserData as jest.MockedFunction<
+  typeof deleteAllUserData
+>;
+
+describe('useHabitStore (Supabase-only)', () => {
   beforeEach(() => {
-    localStorage.clear();
     jest.clearAllMocks();
+    mockIsConfigured.mockReturnValue(false);
+    mockGetClient.mockReturnValue(null);
+    __setSupabaseUserIdForTests(null);
+    useHabitStore.getState().clearSessionState();
+    // remove leftover legacy key if any
+    try {
+      localStorage.removeItem('clarityos-habit-v1');
+    } catch {
+      /* ignore */
+    }
   });
 
-  it('getStorage returns null when explicitly passed null', () => {
-    expect(getStorage(null)).toBeNull();
-  });
-
-  it('getStorage returns null when localStorage access throws', () => {
-    const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      get() {
-        throw new Error('denied');
-      },
-    });
-    expect(getStorage()).toBeNull();
-    if (desc) Object.defineProperty(window, 'localStorage', desc);
-  });
-
-  it('getStorage returns null when localStorage is undefined', () => {
-    const desc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: undefined,
-    });
-    // window.localStorage may still exist — pass through getStorage logic by deleting
-    const winDesc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: undefined,
-    });
-    expect(getStorage()).toBeNull();
-    if (winDesc) Object.defineProperty(window, 'localStorage', winDesc);
-    if (desc) Object.defineProperty(globalThis, 'localStorage', desc);
-  });
-
-  it('returns null when storage unavailable', () => {
-    expect(loadPersistedState(null)).toBeNull();
-    expect(() =>
-      persistState(
-        {
-          profile: null,
-          logs: [],
-          lastFriction: null,
-          lastExcuseAnalysis: null,
-          lastContractAudit: null,
-        },
-        null
-      )
-    ).not.toThrow();
-  });
-
-  it('returns null when empty', () => {
-    expect(loadPersistedState()).toBeNull();
-  });
-
-  it('returns null on corrupt JSON', () => {
-    localStorage.setItem(STORAGE_KEY, '{not-json');
-    expect(loadPersistedState()).toBeNull();
-  });
-
-  it('returns null when parsed value is not object', () => {
-    localStorage.setItem(STORAGE_KEY, 'null');
-    expect(loadPersistedState()).toBeNull();
-  });
-
-  it('round-trips state', () => {
-    const slice = {
-      profile: createEmptyProfile({ displayName: 'A' }),
-      logs: [],
-      lastFriction: null,
-      lastExcuseAnalysis: null,
-      lastContractAudit: null,
-    };
-    persistState(slice);
-    expect(loadPersistedState()?.profile?.displayName).toBe('A');
-  });
-
-  it('normalizes missing arrays', () => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ profile: null, logs: 'bad' })
-    );
-    const loaded = loadPersistedState();
-    expect(loaded?.logs).toEqual([]);
-  });
-
-  it('swallows setItem failures', () => {
-    const fakeStore: Storage = {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error('quota');
-      },
-      removeItem: () => undefined,
-      clear: () => undefined,
-      key: () => null,
-      length: 0,
-    };
-    expect(() =>
-      persistState(
-        {
-          profile: null,
-          logs: [],
-          lastFriction: null,
-          lastExcuseAnalysis: null,
-          lastContractAudit: null,
-        },
-        fakeStore
-      )
-    ).not.toThrow();
-  });
-
-  it('resetAll clears memory and storage', () => {
-    useHabitStore.getState().addLog({
-      intensity: 1,
-      hasAudio: false,
-      resisted: true,
-    });
-    useHabitStore.getState().resetAll();
-    expect(useHabitStore.getState().logs).toHaveLength(0);
-  });
-
-  it('clearPersistedState swallows removeItem failures', () => {
-    const fakeStore: Storage = {
-      getItem: () => null,
-      setItem: () => undefined,
-      removeItem: () => {
-        throw new Error('blocked');
-      },
-      clear: () => undefined,
-      key: () => null,
-      length: 0,
-    };
-    expect(() => clearPersistedState(fakeStore)).not.toThrow();
-    expect(() => clearPersistedState(null)).not.toThrow();
-  });
-});
-
-describe('useHabitStore', () => {
-  beforeEach(() => {
-    localStorage.clear();
-    useHabitStore.getState().resetAll();
-  });
-
-  it('hydrates empty store', () => {
+  it('hydrates empty when Supabase is not configured', () => {
     useHabitStore.getState().hydrate();
     expect(useHabitStore.getState().isHydrated).toBe(true);
     expect(useHabitStore.getState().logs).toEqual([]);
+    expect(useHabitStore.getState().profile).toBeNull();
   });
 
-  it('hydrates persisted logs and metrics', () => {
-    const profile = createEmptyProfile({ displayName: 'B' });
+  it('does not read legacy LocalStorage habit blobs', () => {
     localStorage.setItem(
-      STORAGE_KEY,
+      'clarityos-habit-v1',
       JSON.stringify({
-        profile,
+        profile: createEmptyProfile({ displayName: 'Legacy' }),
         logs: [
           {
             id: '1',
@@ -176,17 +81,64 @@ describe('useHabitStore', () => {
             resisted: true,
           },
         ],
-        lastFriction: null,
-        lastExcuseAnalysis: null,
-        lastContractAudit: null,
       })
     );
     useHabitStore.getState().hydrate();
-    expect(useHabitStore.getState().profile?.displayName).toBe('B');
+    expect(useHabitStore.getState().profile).toBeNull();
+    expect(useHabitStore.getState().logs).toEqual([]);
+    // legacy key is purged
+    expect(localStorage.getItem('clarityos-habit-v1')).toBeNull();
+  });
+
+  it('hydrates from Supabase when signed in', async () => {
+    mockIsConfigured.mockReturnValue(true);
+    const client = { auth: {} } as never;
+    mockGetClient.mockReturnValue(client);
+    mockEnsureAuth.mockResolvedValue({ userId: 'user-1' });
+    mockFetchSnap.mockResolvedValue({
+      userId: 'user-1',
+      profile: createEmptyProfile({
+        id: 'user-1',
+        displayName: 'Cloud',
+        primaryHabit: 'scrolling',
+      }),
+      logs: [
+        {
+          id: 'log-1',
+          timestamp: '2024-01-01T00:00:00.000Z',
+          intensity: 3,
+          hasAudio: false,
+          resisted: true,
+        },
+      ],
+      lastFriction: null,
+      lastExcuseAnalysis: null,
+      lastContractAudit: null,
+    });
+
+    useHabitStore.getState().hydrate();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(useHabitStore.getState().isHydrated).toBe(true);
+    expect(useHabitStore.getState().profile?.displayName).toBe('Cloud');
     expect(useHabitStore.getState().metrics.totalLogs).toBe(1);
   });
 
-  it('setProfile and updateProfile work', () => {
+  it('hydrates empty when not signed in', async () => {
+    mockIsConfigured.mockReturnValue(true);
+    mockGetClient.mockReturnValue({ auth: {} } as never);
+    mockEnsureAuth.mockResolvedValue({ error: 'Not signed in' });
+
+    useHabitStore.getState().hydrate();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(useHabitStore.getState().isHydrated).toBe(true);
+    expect(useHabitStore.getState().profile).toBeNull();
+  });
+
+  it('setProfile and updateProfile work in memory', () => {
     useHabitStore.getState().setProfile(createEmptyProfile({ displayName: 'C' }));
     expect(useHabitStore.getState().profile?.displayName).toBe('C');
 
@@ -195,7 +147,7 @@ describe('useHabitStore', () => {
   });
 
   it('updateProfile creates profile when none exists', () => {
-    useHabitStore.getState().resetAll();
+    useHabitStore.getState().clearSessionState();
     useHabitStore.getState().updateProfile({ displayName: 'New' });
     expect(useHabitStore.getState().profile?.displayName).toBe('New');
   });
@@ -216,7 +168,36 @@ describe('useHabitStore', () => {
     expect(useHabitStore.getState().logs).toHaveLength(0);
   });
 
-  it('setLast* helpers persist', () => {
+  it('writes logs to Supabase when user id is set', async () => {
+    __setSupabaseUserIdForTests('user-1');
+    mockGetClient.mockReturnValue({ from: jest.fn() } as never);
+
+    useHabitStore.getState().addLog({
+      id: 'custom',
+      intensity: 2,
+      hasAudio: false,
+      resisted: true,
+    });
+    await Promise.resolve();
+
+    expect(mockInsertLog).toHaveBeenCalled();
+    expect(mockInsertLog.mock.calls[0]![1]).toBe('user-1');
+    expect(mockInsertLog.mock.calls[0]![2].id).toBe('custom');
+  });
+
+  it('syncs profile to remote when signed in', async () => {
+    __setSupabaseUserIdForTests('user-1');
+    mockGetClient.mockReturnValue({ from: jest.fn() } as never);
+
+    useHabitStore
+      .getState()
+      .setProfile(createEmptyProfile({ id: 'user-1', displayName: 'Remote' }));
+    await Promise.resolve();
+
+    expect(mockUpsert).toHaveBeenCalled();
+  });
+
+  it('setLast* helpers update memory', () => {
     useHabitStore.getState().setLastFriction({
       headline: 'H',
       reflectionPrompt: 'R',
@@ -244,7 +225,7 @@ describe('useHabitStore', () => {
     expect(useHabitStore.getState().lastContractAudit?.aligned).toBe(true);
   });
 
-  it('recomputeMetrics and resetAll', () => {
+  it('recomputeMetrics and resetAll clear memory', () => {
     useHabitStore.getState().addLog({
       intensity: 3,
       hasAudio: false,
@@ -254,7 +235,34 @@ describe('useHabitStore', () => {
     expect(useHabitStore.getState().metrics.totalLogs).toBe(1);
     useHabitStore.getState().resetAll();
     expect(useHabitStore.getState().logs).toHaveLength(0);
-    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  it('resetAll deletes remote data when signed in', async () => {
+    __setSupabaseUserIdForTests('user-1');
+    mockGetClient.mockReturnValue({ from: jest.fn() } as never);
+    useHabitStore.getState().addLog({
+      intensity: 1,
+      hasAudio: false,
+      resisted: true,
+    });
+    useHabitStore.getState().resetAll();
+    await Promise.resolve();
+    expect(mockDeleteAll).toHaveBeenCalledWith(expect.anything(), 'user-1');
+    expect(useHabitStore.getState().logs).toHaveLength(0);
+  });
+
+  it('clearSessionState does not delete remote data', async () => {
+    __setSupabaseUserIdForTests('user-1');
+    mockGetClient.mockReturnValue({ from: jest.fn() } as never);
+    useHabitStore.getState().addLog({
+      intensity: 1,
+      hasAudio: false,
+      resisted: true,
+    });
+    useHabitStore.getState().clearSessionState();
+    await Promise.resolve();
+    expect(mockDeleteAll).not.toHaveBeenCalled();
+    expect(useHabitStore.getState().logs).toHaveLength(0);
   });
 
   it('addLog accepts custom id and timestamp', () => {
@@ -282,10 +290,10 @@ describe('useHabitStore', () => {
   });
 
   it('updateProfile fills defaults for partial without current', () => {
-    useHabitStore.getState().resetAll();
+    useHabitStore.getState().clearSessionState();
     useHabitStore.getState().updateProfile({});
     const p = useHabitStore.getState().profile;
-    expect(p?.id).toBe('user-local');
+    expect(p?.id).toBe('user-pending');
     expect(p?.displayName).toBe('Friend');
     expect(p?.category).toBe('other');
     expect(p?.currentTier).toBe(1);

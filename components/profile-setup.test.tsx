@@ -27,7 +27,7 @@ describe('ProfileSetup', () => {
     await user.type(screen.getByLabelText(/^goal statement$/i), 'Eat earlier');
     await user.click(screen.getByRole('button', { name: /save changes|save profile/i }));
 
-    expect(screen.getByRole('status')).toHaveTextContent(/saved on this device/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/saved to your account/i);
     const profile = useHabitStore.getState().profile;
     expect(profile?.displayName).toBe('Jordan');
     expect(profile?.primaryHabit).toBe('late-night snacking');
@@ -52,7 +52,7 @@ describe('ProfileSetup', () => {
   it('can reset all local data after confirm', async () => {
     const user = userEvent.setup();
     render(<ProfileSetup />);
-    await user.click(screen.getByRole('button', { name: /reset all local data/i }));
+    await user.click(screen.getByRole('button', { name: /reset all data/i }));
     await user.click(screen.getByRole('button', { name: /yes, erase everything/i }));
     expect(useHabitStore.getState().profile).toBeNull();
   });
@@ -60,10 +60,23 @@ describe('ProfileSetup', () => {
   it('cancels reset confirmation', async () => {
     const user = userEvent.setup();
     render(<ProfileSetup />);
-    await user.click(screen.getByRole('button', { name: /reset all local data/i }));
+    await user.click(screen.getByRole('button', { name: /reset all data/i }));
     await user.click(screen.getByRole('button', { name: /cancel/i }));
     expect(
-      screen.getByRole('button', { name: /reset all local data/i })
+      screen.getByRole('button', { name: /reset all data/i })
     ).toBeInTheDocument();
+  });
+
+  it('blocks alcohol + digital category on save', async () => {
+    const user = userEvent.setup();
+    render(<ProfileSetup />);
+    const habit = screen.getByLabelText(/primary habit to change/i);
+    await user.clear(habit);
+    await user.type(habit, 'alcohol');
+    // Auto-selected substance; force digital
+    await user.selectOptions(screen.getByLabelText(/habit category/i), 'digital');
+    await user.click(screen.getByRole('button', { name: /save changes|save profile/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/substance/i);
+    expect(useHabitStore.getState().profile?.primaryHabit).toBe('existing habit');
   });
 });

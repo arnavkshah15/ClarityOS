@@ -1,16 +1,16 @@
 /**
- * Secure Vercel Serverless route — sole gateway to Gemini 2.5 Flash.
- * GEMINI_API_KEY is read only on the server; never sent to the client.
+ * Secure Vercel Serverless route — gateway to Groq chat (coaching).
+ * Keys: GROQ_API_KEY (required). Optional second-pass safety can be added later.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import type { ApiErrorBody } from '@/types/habit';
 import {
-  GeminiAiError,
-  GeminiConfigError,
-  GeminiParseError,
+  AiConfigError,
+  AiFailureError,
+  AiParseError,
   generateIntervention,
-} from '@/lib/ai/gemini';
+} from '@/lib/ai/groq';
 import {
   listInterveneModes,
   parseInterveneBody,
@@ -58,13 +58,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const result = await generateIntervention(parsed.data);
     return applySecurityHeaders(NextResponse.json(result, { status: 200 }));
   } catch (err) {
-    if (err instanceof GeminiConfigError) {
+    if (err instanceof AiConfigError) {
       return jsonError(err.message, 'MISSING_API_KEY', 503);
     }
-    if (err instanceof GeminiParseError) {
+    if (err instanceof AiParseError) {
       return jsonError(err.message, 'PARSE_ERROR', 502);
     }
-    if (err instanceof GeminiAiError) {
+    if (err instanceof AiFailureError) {
       return jsonError(err.message, 'AI_FAILURE', 502);
     }
     const message = err instanceof Error ? err.message : 'Unexpected server error';
@@ -80,6 +80,8 @@ export async function GET(): Promise<NextResponse> {
         service: 'clarityos-intervene',
         methods: ['POST'],
         modes: listInterveneModes(),
+        provider: 'groq',
+        defaultModel: 'llama-3.3-70b-versatile',
       },
       { status: 200 }
     )

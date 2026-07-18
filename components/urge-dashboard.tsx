@@ -20,6 +20,7 @@ import {
   stopStream,
 } from '@/lib/utils/audio';
 import { useHabitStore } from '@/store/habit-store';
+import { GameHub } from '@/components/game-hub';
 import type { CbtExercise, RiskLevel } from '@/types/habit';
 
 export type UrgeDashboardStatus =
@@ -74,12 +75,15 @@ export interface UrgeDashboardProps {
   recordFn?: typeof recordConfessional;
   /** Injectable intervene client for tests. */
   interveneFn?: typeof callIntervene;
+  /** Optional: open full distract game view after resisting. */
+  onOpenDistract?: () => void;
 }
 
 export function UrgeDashboard({
   durationMs = CONFESSIONAL_DURATION_MS,
   recordFn = recordConfessional,
   interveneFn = callIntervene,
+  onOpenDistract,
 }: UrgeDashboardProps) {
   const profile = useHabitStore((s) => s.profile);
   const addLog = useHabitStore((s) => s.addLog);
@@ -93,6 +97,7 @@ export function UrgeDashboard({
   const [exercise, setExercise] = useState<CbtExercise | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [resisted, setResisted] = useState(true);
+  const [showDistractGame, setShowDistractGame] = useState(false);
 
   const abortRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -121,6 +126,7 @@ export function UrgeDashboard({
     setRiskLevel(null);
     setSummary(null);
     setExercise(null);
+    setShowDistractGame(false);
   }, []);
 
   const cancelRecording = useCallback(() => {
@@ -500,6 +506,41 @@ export function UrgeDashboard({
               a crisis hotline now. You are not alone.
             </p>
           )}
+
+          {resisted && (
+            <div className="rounded-xl border border-clarity-primary/30 bg-clarity-primarySoft p-3">
+              <p className="text-sm text-clarity-text">
+                Still riding the urge? A short game (tic-tac-toe, memory, or
+                sequence) can occupy your mind while it passes.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className="btn-primary !py-2 text-sm"
+                  onClick={() => setShowDistractGame(true)}
+                  aria-label="Play a distraction game"
+                >
+                  Play a short game
+                </button>
+                {onOpenDistract && (
+                  <button
+                    type="button"
+                    className="btn-secondary !py-2 text-sm"
+                    onClick={onOpenDistract}
+                  >
+                    Open game screen
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {showDistractGame && resisted && (
+            <div className="rounded-2xl border border-clarity-borderSoft bg-clarity-bg p-3">
+              <GameHub compact />
+            </div>
+          )}
+
           <button
             type="button"
             className="btn-secondary w-full sm:w-auto"

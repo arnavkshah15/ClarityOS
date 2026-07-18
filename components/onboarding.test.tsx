@@ -31,14 +31,20 @@ describe('Onboarding', () => {
     await user.click(screen.getByRole('button', { name: /continue/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/name the habit/i);
 
+    // Ambiguous habit name still requires picking a category
+    await user.type(screen.getByLabelText(/habit or addiction/i), 'xyz habit');
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/pick a category/i);
+
+    // Clear and type a substance habit — category auto-selects Substance
+    await user.clear(screen.getByLabelText(/habit or addiction/i));
     await user.type(
       screen.getByLabelText(/habit or addiction/i),
       'evening vaping'
     );
-    await user.click(screen.getByRole('button', { name: /continue/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/pick a category/i);
-
-    await user.click(screen.getByRole('option', { name: /substance/i }));
+    expect(
+      screen.getByRole('option', { name: /substance/i })
+    ).toHaveAttribute('aria-selected', 'true');
     await user.click(screen.getByRole('button', { name: /continue/i }));
 
     // Goal validation
@@ -114,5 +120,25 @@ describe('Onboarding', () => {
     await waitFor(() => {
       expect(useHabitStore.getState().profile?.displayName).toBe('Friend');
     });
+  });
+
+  it('blocks alcohol with Screens & digital category', async () => {
+    const user = userEvent.setup();
+    render(<Onboarding />);
+    await user.click(screen.getByRole('button', { name: /get started/i }));
+    await user.type(screen.getByLabelText(/habit or addiction/i), 'alcohol');
+    // Auto-selects substance — force wrong category
+    await user.click(screen.getByRole('option', { name: /screens & digital/i }));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/substance/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/not screens/i);
+
+    // Fix by choosing substance
+    await user.click(screen.getByRole('option', { name: /substance/i }));
+    await user.click(screen.getByRole('button', { name: /continue/i }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /what does success look like/i })
+    ).toBeInTheDocument();
   });
 });
