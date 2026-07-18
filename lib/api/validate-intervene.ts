@@ -10,6 +10,7 @@ const VALID_MODES: InterveneMode[] = [
   'friction',
   'excuse_vector',
   'contract_audit',
+  'daily_nudge',
 ];
 
 export function parseInterveneBody(body: unknown): {
@@ -58,6 +59,10 @@ export function parseInterveneBody(body: unknown): {
     }
   }
 
+  if (b.resisted !== undefined && typeof b.resisted !== 'boolean') {
+    return { ok: false, error: 'resisted must be a boolean when provided' };
+  }
+
   const data: InterveneRequest = {
     mode: mode as InterveneMode,
     text: typeof b.text === 'string' ? b.text : undefined,
@@ -66,6 +71,7 @@ export function parseInterveneBody(body: unknown): {
       typeof b.audioMimeType === 'string' ? b.audioMimeType : undefined,
     intensity: typeof b.intensity === 'number' ? b.intensity : undefined,
     currentHour: typeof b.currentHour === 'number' ? b.currentHour : undefined,
+    resisted: typeof b.resisted === 'boolean' ? b.resisted : undefined,
     profile:
       b.profile && typeof b.profile === 'object'
         ? (b.profile as InterveneRequest['profile'])

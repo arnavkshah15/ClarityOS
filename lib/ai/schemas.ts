@@ -9,6 +9,7 @@
 
 import type {
   ContractAudit,
+  DailyNudge,
   ExcuseAnalysis,
   FrictionPayload,
   InterveneMode,
@@ -122,12 +123,24 @@ export const contractAuditSchema = {
   ],
 } as const;
 
+export const dailyNudgeSchema = {
+  type: 'object',
+  properties: {
+    greeting: { type: 'string' },
+    motivationalMessage: { type: 'string' },
+    todayFocus: { type: 'string' },
+    affirmation: { type: 'string' },
+  },
+  required: ['greeting', 'motivationalMessage', 'todayFocus', 'affirmation'],
+} as const;
+
 /** Map intervene mode → Gemini response schema. */
 const SCHEMA_BY_MODE: Record<InterveneMode, object> = {
   urge_analysis: urgeAnalysisSchema,
   friction: frictionSchema,
   excuse_vector: excuseVectorSchema,
   contract_audit: contractAuditSchema,
+  daily_nudge: dailyNudgeSchema,
 };
 
 export function getSchemaForMode(mode: InterveneMode): object {
@@ -153,26 +166,53 @@ export const SYSTEM_INSTRUCTION = [
  * Build a mode-specific user prompt from request context.
  * Pure function — fully unit-testable.
  */
+export function outcomeLabel(resisted?: boolean): string {
+  if (resisted === true) return 'resisting / holding on (has not acted on the urge)';
+  if (resisted === false) return 'slipped (already acted on the urge)';
+  return 'outcome unknown';
+}
+
 export function buildUserPrompt(params: {
   mode: InterveneMode;
   text?: string;
   intensity?: number;
   currentHour?: number;
   profileSummary?: string;
+  resisted?: boolean;
 }): string {
-  const { mode, text, intensity, currentHour, profileSummary } = params;
+  const { mode, text, intensity, currentHour, profileSummary, resisted } =
+    params;
   const profileLine = profileSummary
     ? `User context: ${profileSummary}`
     : 'User context: anonymous local profile';
 
   switch (mode) {
-    case 'urge_analysis':
+    case 'urge_analysis': {
+      const outcome = outcomeLabel(resisted);
+      const coaching =
+        resisted === false
+          ? [
+              'The user already slipped. Do NOT shame them.',
+              'Focus on self-compassion, harm reduction, and a short recovery exercise',
+              '(urge surfing after the fact, urge delay next time, or values reconnection).',
+              'summary should acknowledge the slip gently and normalize setbacks.',
+            ].join(' ')
+          : [
+              'The user is resisting or holding on. Reinforce their effort.',
+              'Give a practical in-the-moment CBT micro-exercise to ride out the urge',
+              '(breathing, grounding, urge surfing, opposite action).',
+              'summary should validate the difficulty and encourage one more minute of delay.',
+            ].join(' ');
+
       return [
         profileLine,
         `Urge intensity (1-10): ${intensity ?? 'unknown'}.`,
+        `User outcome: ${outcome}.`,
         text ? `User notes / transcription: ${text}` : 'No text notes provided.',
-        'Analyze distress and return a CBT micro-exercise plus riskLevel and summary.',
+        coaching,
+        'Return riskLevel, summary, and cbtExercise tailored to this outcome.',
       ].join(' ');
+    }
 
     case 'friction':
       return [
@@ -199,6 +239,17 @@ export function buildUserPrompt(params: {
         'Audit alignment with a tiered reduction model (tiers 1-5).',
         'Recommend weeklyTarget and concrete guardrails.',
       ].join(' ');
+
+    case 'daily_nudge':
+      return [
+        profileLine,
+        `Current hour: ${currentHour ?? new Date().getHours()}.`,
+        text ? `Additional context: ${text}` : '',
+        'Generate a warm, personalized daily nudge: greeting, motivationalMessage (2 sentences max),',
+        'todayFocus (one actionable micro-goal for the habit), and a short affirmation.',
+      ]
+        .filter(Boolean)
+        .join(' ');
 
     default:
       throw new Error(`Unsupported intervene mode: ${String(mode)}`);
@@ -270,5 +321,16 @@ export function validateContractAudit(data: unknown): data is ContractAudit {
     typeof d.weeklyTarget === 'string' &&
     Array.isArray(d.guardrails) &&
     d.guardrails.every((g) => typeof g === 'string')
+  );
+}
+
+export function validateDailyNudge(data: unknown): data is DailyNudge {
+  if (!data || typeof data !== 'object') return false;
+  const d = data as Record<string, unknown>;
+  return (
+    typeof d.greeting === 'string' &&
+    typeof d.motivationalMessage === 'string' &&
+    typeof d.todayFocus === 'string' &&
+    typeof d.affirmation === 'string'
   );
 }

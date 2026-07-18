@@ -7,10 +7,12 @@ import {
   frictionSchema,
   excuseVectorSchema,
   contractAuditSchema,
+  dailyNudgeSchema,
   validateUrgeAnalysis,
   validateFriction,
   validateExcuseAnalysis,
   validateContractAudit,
+  validateDailyNudge,
 } from '@/lib/ai/schemas';
 import type { InterveneMode } from '@/types/habit';
 
@@ -27,6 +29,7 @@ describe('getSchemaForMode', () => {
     'friction',
     'excuse_vector',
     'contract_audit',
+    'daily_nudge',
   ];
 
   it.each(modes)('returns a schema object for %s', (mode) => {
@@ -40,6 +43,7 @@ describe('getSchemaForMode', () => {
     expect(getSchemaForMode('friction')).toBe(frictionSchema);
     expect(getSchemaForMode('excuse_vector')).toBe(excuseVectorSchema);
     expect(getSchemaForMode('contract_audit')).toBe(contractAuditSchema);
+    expect(getSchemaForMode('daily_nudge')).toBe(dailyNudgeSchema);
   });
 
   it('throws on unsupported mode', () => {
@@ -53,22 +57,36 @@ describe('getSchemaForMode', () => {
 });
 
 describe('buildUserPrompt', () => {
-  it('builds urge_analysis prompt', () => {
+  it('builds urge_analysis prompt for resisting', () => {
     const p = buildUserPrompt({
       mode: 'urge_analysis',
       intensity: 7,
       text: 'stressed',
       profileSummary: 'habit=smoking',
+      resisted: true,
     });
     expect(p).toMatch(/Urge intensity/);
     expect(p).toMatch(/stressed/);
     expect(p).toMatch(/habit=smoking/);
+    expect(p).toMatch(/resisting/i);
+    expect(p).toMatch(/holding on|Reinforce/i);
+  });
+
+  it('builds urge_analysis prompt for slip with different coaching', () => {
+    const p = buildUserPrompt({
+      mode: 'urge_analysis',
+      intensity: 9,
+      resisted: false,
+    });
+    expect(p).toMatch(/slipped/i);
+    expect(p).toMatch(/self-compassion|Do NOT shame/i);
+    expect(p).toMatch(/No text notes/);
   });
 
   it('handles missing text and intensity for urge', () => {
     const p = buildUserPrompt({ mode: 'urge_analysis' });
     expect(p).toMatch(/unknown/);
-    expect(p).toMatch(/No text notes/);
+    expect(p).toMatch(/outcome unknown/i);
   });
 
   it('builds friction prompt', () => {
@@ -109,6 +127,23 @@ describe('buildUserPrompt', () => {
     });
     expect(p).toMatch(/cut back weekly/);
     expect(p).toMatch(/tiered reduction/);
+  });
+
+  it('builds daily_nudge prompt', () => {
+    const p = buildUserPrompt({
+      mode: 'daily_nudge',
+      currentHour: 8,
+      text: 'morning context',
+    });
+    expect(p).toMatch(/Current hour: 8/);
+    expect(p).toMatch(/morning context/);
+    expect(p).toMatch(/daily nudge/);
+  });
+
+  it('builds daily_nudge prompt without optional text', () => {
+    const p = buildUserPrompt({ mode: 'daily_nudge', currentHour: 9 });
+    expect(p).toMatch(/Current hour: 9/);
+    expect(p).toMatch(/daily nudge/);
   });
 
   it('uses anonymous context when profile missing', () => {
@@ -255,6 +290,38 @@ describe('validators', () => {
         rationale: 'r',
         weeklyTarget: 'w',
         guardrails: [1],
+      })
+    ).toBe(false);
+  });
+
+  it('validateDailyNudge accepts valid payload', () => {
+    expect(
+      validateDailyNudge({
+        greeting: 'Good morning!',
+        motivationalMessage: 'You can do this.',
+        todayFocus: 'Avoid scrolling after 9pm.',
+        affirmation: 'I am in control.',
+      })
+    ).toBe(true);
+  });
+
+  it('validateDailyNudge rejects bad shapes', () => {
+    expect(validateDailyNudge(null)).toBe(false);
+    expect(validateDailyNudge({})).toBe(false);
+    expect(
+      validateDailyNudge({
+        greeting: 'Hi',
+        motivationalMessage: 'Great',
+        todayFocus: 'Focus',
+        // affirmation missing
+      })
+    ).toBe(false);
+    expect(
+      validateDailyNudge({
+        greeting: 1,
+        motivationalMessage: 'ok',
+        todayFocus: 'ok',
+        affirmation: 'ok',
       })
     ).toBe(false);
   });

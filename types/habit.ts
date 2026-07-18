@@ -116,7 +116,8 @@ export type InterveneMode =
   | 'urge_analysis'
   | 'friction'
   | 'excuse_vector'
-  | 'contract_audit';
+  | 'contract_audit'
+  | 'daily_nudge';
 
 /** Client → server intervene request body. */
 export interface InterveneRequest {
@@ -129,10 +130,23 @@ export interface InterveneRequest {
   audioMimeType?: string;
   /** Urge intensity 1–10. */
   intensity?: number;
+  /**
+   * Whether the user is resisting the urge (true) or already slipped (false).
+   * Used so coaching tone and exercises differ by outcome.
+   */
+  resisted?: boolean;
   /** Profile snapshot for personalization (no PII beyond displayName). */
   profile?: Partial<UserProfile>;
   /** Current hour (0–23) for high-risk window detection. */
   currentHour?: number;
+}
+
+/** AI-generated daily motivational nudge for the home dashboard. */
+export interface DailyNudge {
+  greeting: string;
+  motivationalMessage: string;
+  todayFocus: string;
+  affirmation: string;
 }
 
 /** Discriminated union of successful AI responses. */
@@ -140,7 +154,8 @@ export type InterveneResponse =
   | { mode: 'urge_analysis'; riskLevel: RiskLevel; cbtExercise: CbtExercise; summary: string }
   | { mode: 'friction'; friction: FrictionPayload }
   | { mode: 'excuse_vector'; analysis: ExcuseAnalysis }
-  | { mode: 'contract_audit'; audit: ContractAudit };
+  | { mode: 'contract_audit'; audit: ContractAudit }
+  | { mode: 'daily_nudge'; nudge: DailyNudge };
 
 /** Standard API error envelope. */
 export interface ApiErrorBody {

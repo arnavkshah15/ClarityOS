@@ -6,7 +6,6 @@ import {
   formatFrictionError,
   isHighRiskHour,
   resolveHour,
-  toProfilePayload,
 } from '@/components/generative-friction';
 import { useHabitStore } from '@/store/habit-store';
 import { createEmptyProfile } from '@/types/habit';
@@ -57,11 +56,6 @@ describe('formatFrictionError / resolveHour', () => {
     expect(buildFrictionContext({ primaryHabit: 'smoking' })).toMatch(
       /smoking/
     );
-  });
-
-  it('toProfilePayload maps null profile', () => {
-    expect(toProfilePayload(null)).toBeUndefined();
-    expect(toProfilePayload(createEmptyProfile())).toBeDefined();
   });
 });
 

@@ -9,6 +9,7 @@ import {
   requestMicrophoneStream,
   normalizeRecordOptions,
   resolveActualMime,
+  safeStopRecorder,
   stopStream,
 } from '@/lib/utils/audio';
 
@@ -286,6 +287,37 @@ describe('recordConfessional', () => {
   it('normalizeRecordOptions handles undefined and object', () => {
     expect(normalizeRecordOptions(undefined)).toEqual({});
     expect(normalizeRecordOptions({ durationMs: 1 }).durationMs).toBe(1);
+  });
+
+  it('safeStopRecorder handles inactive and requestData', () => {
+    const inactive = {
+      state: 'inactive',
+      requestData: jest.fn(),
+      stop: jest.fn(),
+    } as unknown as MediaRecorder;
+    safeStopRecorder(inactive);
+    expect(inactive.stop).not.toHaveBeenCalled();
+
+    const recording = {
+      state: 'recording',
+      requestData: jest.fn(),
+      stop: jest.fn(),
+    } as unknown as MediaRecorder;
+    safeStopRecorder(recording);
+    expect(recording.requestData).toHaveBeenCalled();
+    expect(recording.stop).toHaveBeenCalled();
+  });
+
+  it('rejects when abort signal already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      recordConfessional({
+        durationMs: 50,
+        stream: new MediaStream(),
+        signal: controller.signal,
+      })
+    ).rejects.toThrow(/cancelled/i);
   });
 
   it('stops owned stream when MediaRecorder constructor throws', async () => {

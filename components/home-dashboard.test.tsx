@@ -4,6 +4,19 @@ import { HomeDashboard } from '@/components/home-dashboard';
 import { useHabitStore } from '@/store/habit-store';
 import { createEmptyProfile } from '@/types/habit';
 
+// Prevent real network calls for the daily nudge fetch
+beforeEach(() => {
+  global.fetch = jest.fn().mockResolvedValue({
+    ok: false,
+    status: 503,
+    json: async () => ({ error: 'no api key', code: 'MISSING_API_KEY' }),
+  }) as jest.Mock;
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 describe('HomeDashboard', () => {
   beforeEach(() => {
     useHabitStore.getState().resetAll();
@@ -46,7 +59,7 @@ describe('HomeDashboard', () => {
 
   it('shows high-risk banner when current hour matches', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    // 15:00 UTC may map to different local hour — set highRiskHours to all hours
+    // Set highRiskHours to all hours to guarantee match regardless of local time
     const hours = Array.from({ length: 24 }, (_, i) => i);
     useHabitStore.getState().setProfile(
       createEmptyProfile({
@@ -56,7 +69,12 @@ describe('HomeDashboard', () => {
     );
     const onNavigate = jest.fn();
     render(<HomeDashboard onNavigate={onNavigate} />);
-    expect(screen.getByRole('status')).toHaveTextContent(/high-risk hour/i);
+    // getAllByRole because nudge loading state also has role="status"
+    const statusEls = screen.getAllByRole('status');
+    const riskBanner = statusEls.find((el) =>
+      /high-risk hour/i.test(el.textContent ?? '')
+    );
+    expect(riskBanner).toBeDefined();
     await user.click(screen.getByRole('button', { name: /open pause moment/i }));
     expect(onNavigate).toHaveBeenCalledWith('pause');
   });
@@ -67,3 +85,4 @@ describe('HomeDashboard', () => {
     expect(screen.getByText(/finish setup/i)).toBeInTheDocument();
   });
 });
+

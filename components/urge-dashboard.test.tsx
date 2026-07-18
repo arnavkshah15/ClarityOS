@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   UrgeDashboard,
+  buildUrgeContextText,
   formatUrgeError,
   shouldAbort,
   tickSecondsLeft,
@@ -22,7 +23,7 @@ const urgeResponse: InterveneResponse = {
   },
 };
 
-describe('formatUrgeError / tickSecondsLeft', () => {
+describe('formatUrgeError / tickSecondsLeft / buildUrgeContextText', () => {
   it('covers all branches', () => {
     expect(
       formatUrgeError(new ApiClientError('a', 1, 'NETWORK'), 'f')
@@ -33,6 +34,9 @@ describe('formatUrgeError / tickSecondsLeft', () => {
     expect(tickSecondsLeft(3)).toBe(2);
     expect(shouldAbort(true)).toBe(true);
     expect(shouldAbort(false)).toBe(false);
+    expect(buildUrgeContextText('', true)).toMatch(/resisting/i);
+    expect(buildUrgeContextText('stress', false)).toMatch(/slipped/i);
+    expect(buildUrgeContextText('stress', false)).toMatch(/stress/);
   });
 });
 
@@ -76,6 +80,52 @@ describe('UrgeDashboard', () => {
     expect(screen.getByLabelText(/risk level: moderate/i)).toBeInTheDocument();
     expect(useHabitStore.getState().logs).toHaveLength(1);
     expect(useHabitStore.getState().logs[0].hasAudio).toBe(false);
+    expect(interveneFn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        resisted: true,
+        text: expect.stringMatching(/resisting/i),
+      })
+    );
+  });
+
+  it('sends slipped outcome when user marks slip', async () => {
+    const user = userEvent.setup();
+    const interveneFn = jest.fn(async () => urgeResponse);
+    render(<UrgeDashboard interveneFn={interveneFn} />);
+    await user.click(screen.getByText(/i slipped/i));
+    await user.click(screen.getByRole('button', { name: /log urge without audio/i }));
+    await waitFor(() => {
+      expect(interveneFn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resisted: false,
+          text: expect.stringMatching(/slipped/i),
+        })
+      );
+    });
+  });
+
+  it('unlocks UI after cancel recording', async () => {
+    const user = userEvent.setup();
+    let rejectRecord: (e: Error) => void = () => undefined;
+    const recordFn = jest.fn(
+      () =>
+        new Promise<never>((_, reject) => {
+          rejectRecord = reject;
+        })
+    );
+    render(<UrgeDashboard durationMs={5000} recordFn={recordFn} />);
+    await user.click(
+      screen.getByRole('button', { name: /start 15 second audio confessional/i })
+    );
+    expect(screen.getByRole('button', { name: /cancel recording/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /cancel recording/i }));
+    // Simulate abort rejection from recordFn
+    rejectRecord(new Error('Recording cancelled'));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /log urge without audio/i })
+      ).not.toBeDisabled();
+    });
   });
 
   it('records confessional via injectable recordFn', async () => {
@@ -268,7 +318,10 @@ describe('UrgeDashboard', () => {
       expect(useHabitStore.getState().logs[0].resisted).toBe(false);
     });
     expect(interveneFn).toHaveBeenCalledWith(
-      expect.objectContaining({ text: 'Silent check-in' })
+      expect.objectContaining({
+        resisted: false,
+        text: expect.stringMatching(/slipped/i),
+      })
     );
   });
 

@@ -4,6 +4,11 @@
  * Multimodal Urge Dashboard
  * Captures a 15-second WebRTC audio confessional, posts to /api/intervene
  * for distress analysis + CBT exercise generation.
+ *
+ * Busy-state rules:
+ * - recording/processing disable primary actions
+ * - always settle status (success/error/idle) so controls unlock
+ * - cancel aborts in-flight recording via AbortController
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -49,6 +54,18 @@ export function shouldAbort(flag: boolean): boolean {
   return flag === true;
 }
 
+/** Build text context that includes resisted/slipped outcome for the coach. */
+export function buildUrgeContextText(
+  notes: string,
+  resisted: boolean
+): string {
+  const outcome = resisted
+    ? 'Outcome: user is resisting / holding on.'
+    : 'Outcome: user already slipped.';
+  const trimmed = notes.trim();
+  if (trimmed) return `${outcome} Notes: ${trimmed}`;
+  return outcome;
+}
 
 export interface UrgeDashboardProps {
   /** Override recording duration (tests use short values). */
@@ -80,6 +97,7 @@ export function UrgeDashboard({
   const abortRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const liveStreamRef = useRef<MediaStream | null>(null);
+  const recordAbortRef = useRef<AbortController | null>(null);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -89,44 +107,98 @@ export function UrgeDashboard({
   }, []);
 
   useEffect(() => {
+    abortRef.current = false;
     return () => {
       abortRef.current = true;
       clearTimer();
       stopStream(liveStreamRef.current);
+      recordAbortRef.current?.abort();
     };
   }, [clearTimer]);
 
-  const startRecording = useCallback(async () => {
+  const resetResults = useCallback(() => {
     setErrorMessage(null);
     setRiskLevel(null);
     setSummary(null);
     setExercise(null);
+  }, []);
+
+  const cancelRecording = useCallback(() => {
+    recordAbortRef.current?.abort();
+    clearTimer();
+    setSecondsLeft(0);
+    setStatus('idle');
+    setErrorMessage(null);
+  }, [clearTimer]);
+
+  const startNewCheckIn = useCallback(() => {
+    recordAbortRef.current?.abort();
+    clearTimer();
+    resetResults();
+    setSecondsLeft(0);
+    setStatus('idle');
+  }, [clearTimer, resetResults]);
+
+  const startRecording = useCallback(async () => {
+    resetResults();
     setStatus('recording');
     setSecondsLeft(Math.ceil(durationMs / 1000));
 
+    // Fresh abort controller for this take
+    recordAbortRef.current?.abort();
+    const controller = new AbortController();
+    recordAbortRef.current = controller;
+
+    clearTimer();
     timerRef.current = setInterval(() => {
-      setSecondsLeft((s) => tickSecondsLeft(s));
+      setSecondsLeft((s) => {
+        const next = tickSecondsLeft(s);
+        return next;
+      });
     }, 1000);
 
     try {
-      const result = await recordFn({ durationMs });
+      const result = await recordFn({
+        durationMs,
+        signal: controller.signal,
+      });
       clearTimer();
+      setSecondsLeft(0);
 
-      if (shouldAbort(abortRef.current)) return;
+      if (shouldAbort(abortRef.current) || controller.signal.aborted) {
+        setStatus('idle');
+        return;
+      }
 
+      // Empty capture still unlocks UI and continues without audio if needed
       setStatus('processing');
-      const audioBase64 = await blobToBase64(result.blob);
+
+      let audioBase64: string | undefined;
+      let audioMimeType: string | undefined;
+      if (result.blob.size > 0) {
+        audioBase64 = await blobToBase64(result.blob);
+        audioMimeType = result.mimeType;
+      }
+
+      if (shouldAbort(abortRef.current) || controller.signal.aborted) {
+        setStatus('idle');
+        return;
+      }
 
       const response = await interveneFn({
         mode: 'urge_analysis',
-        text: notes.trim() || undefined,
+        text: buildUrgeContextText(notes, resisted),
         intensity,
+        resisted,
         audioBase64,
-        audioMimeType: result.mimeType,
+        audioMimeType,
         profile: profile ?? undefined,
       });
 
-      if (shouldAbort(abortRef.current)) return;
+      if (shouldAbort(abortRef.current) || controller.signal.aborted) {
+        setStatus('idle');
+        return;
+      }
 
       if (response.mode !== 'urge_analysis') {
         throw new Error('Unexpected response mode');
@@ -140,16 +212,27 @@ export function UrgeDashboard({
       addLog({
         intensity,
         notes: notes.trim() || undefined,
-        hasAudio: true,
+        hasAudio: Boolean(audioBase64),
         riskLevel: response.riskLevel,
         cbtExercise: response.cbtExercise,
         resisted,
       });
     } catch (err) {
       clearTimer();
+      setSecondsLeft(0);
       if (shouldAbort(abortRef.current)) return;
+      // User cancelled — return to idle quietly
+      if (err instanceof Error && /cancel/i.test(err.message)) {
+        setStatus('idle');
+        setErrorMessage(null);
+        return;
+      }
       setErrorMessage(formatUrgeError(err, 'Recording or analysis failed'));
       setStatus('error');
+    } finally {
+      clearTimer();
+      // Safety: never leave "recording" if we somehow exit without a terminal status
+      setStatus((prev) => (prev === 'recording' ? 'idle' : prev));
     }
   }, [
     addLog,
@@ -160,17 +243,19 @@ export function UrgeDashboard({
     notes,
     profile,
     recordFn,
+    resetResults,
     resisted,
   ]);
 
   const logWithoutAudio = useCallback(async () => {
-    setErrorMessage(null);
+    resetResults();
     setStatus('processing');
     try {
       const response = await interveneFn({
         mode: 'urge_analysis',
-        text: notes.trim() || 'Silent check-in',
+        text: buildUrgeContextText(notes, resisted),
         intensity,
+        resisted,
         profile: profile ?? undefined,
       });
 
@@ -195,7 +280,7 @@ export function UrgeDashboard({
       setErrorMessage(formatUrgeError(err, 'Analysis failed'));
       setStatus('error');
     }
-  }, [addLog, intensity, interveneFn, notes, profile, resisted]);
+  }, [addLog, intensity, interveneFn, notes, profile, resetResults, resisted]);
 
   const isBusy = status === 'recording' || status === 'processing';
 
@@ -256,13 +341,16 @@ export function UrgeDashboard({
 
       <fieldset>
         <legend className="label-text">Outcome so far</legend>
+        <p className="help-text">
+          This changes the coaching you get — slip support is different from resist support.
+        </p>
         <div className="mt-2 flex flex-wrap gap-2">
           <label
             className={`cursor-pointer rounded-xl border px-4 py-3 text-sm transition ${
               resisted
                 ? 'border-clarity-success bg-clarity-successSoft text-clarity-text'
                 : 'border-clarity-border bg-clarity-elevated text-clarity-muted'
-            }`}
+            } ${isBusy ? 'pointer-events-none opacity-50' : ''}`}
           >
             <input
               type="radio"
@@ -279,7 +367,7 @@ export function UrgeDashboard({
               !resisted
                 ? 'border-clarity-danger bg-clarity-dangerSoft text-clarity-text'
                 : 'border-clarity-border bg-clarity-elevated text-clarity-muted'
-            }`}
+            } ${isBusy ? 'pointer-events-none opacity-50' : ''}`}
           >
             <input
               type="radio"
@@ -294,6 +382,27 @@ export function UrgeDashboard({
         </div>
       </fieldset>
 
+      {status === 'recording' && (
+        <div
+          className="rounded-2xl border border-clarity-primary/40 bg-clarity-primarySoft px-4 py-4 text-center"
+          role="status"
+          aria-live="polite"
+        >
+          <p className="text-3xl font-bold text-clarity-primary">{secondsLeft}s</p>
+          <p className="mt-1 text-sm text-clarity-muted">
+            Recording… speak freely. We&apos;ll analyze when this hits zero.
+          </p>
+          <button
+            type="button"
+            className="btn-secondary mt-3 !py-2 text-xs"
+            onClick={cancelRecording}
+            aria-label="Cancel recording"
+          >
+            Cancel recording
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col gap-3 sm:flex-row">
         <button
           type="button"
@@ -302,7 +411,9 @@ export function UrgeDashboard({
           className="btn-primary flex-1"
           aria-label="Log urge without audio"
         >
-          {status === 'processing' ? 'Getting support…' : 'Log check-in & get support'}
+          {status === 'processing'
+            ? 'Getting support…'
+            : 'Log check-in & get support'}
         </button>
         <button
           type="button"
@@ -321,22 +432,30 @@ export function UrgeDashboard({
         </button>
       </div>
       <p className="text-xs text-clarity-faint">
-        Voice notes are analyzed only through our secure server. Prefer privacy?
-        Use log without audio.
+        Voice notes go only through our secure server. Prefer privacy? Use log
+        without audio. If recording freezes, hit Cancel.
       </p>
 
       {status === 'processing' && (
         <p className="text-sm text-clarity-primary" role="status" aria-live="polite">
-          Analyzing with secure AI coach…
+          Analyzing with secure AI coach
+          {resisted ? ' for holding on' : ' for after a slip'}…
         </p>
       )}
 
       {errorMessage && (
         <div
           role="alert"
-          className="rounded-xl border border-clarity-danger/40 bg-clarity-dangerSoft p-4 text-sm text-clarity-danger"
+          className="space-y-3 rounded-xl border border-clarity-danger/40 bg-clarity-dangerSoft p-4 text-sm text-clarity-danger"
         >
-          {errorMessage}
+          <p>{errorMessage}</p>
+          <button
+            type="button"
+            className="btn-secondary !py-2 text-xs"
+            onClick={startNewCheckIn}
+          >
+            Try again
+          </button>
         </div>
       )}
 
@@ -346,12 +465,17 @@ export function UrgeDashboard({
           role="status"
           aria-live="polite"
         >
-          <p
-            className={`inline-block rounded-lg border px-2.5 py-1 text-xs font-bold uppercase tracking-wide ${RISK_STYLES[riskLevel]}`}
-            aria-label={`Risk level: ${riskLevel}`}
-          >
-            Risk: {riskLevel}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p
+              className={`inline-block rounded-lg border px-2.5 py-1 text-xs font-bold uppercase tracking-wide ${RISK_STYLES[riskLevel]}`}
+              aria-label={`Risk level: ${riskLevel}`}
+            >
+              Risk: {riskLevel}
+            </p>
+            <p className="text-xs font-medium text-clarity-muted">
+              {resisted ? 'Coaching for: holding on' : 'Coaching for: after a slip'}
+            </p>
+          </div>
           {summary && <p className="text-clarity-text leading-relaxed">{summary}</p>}
           {exercise && (
             <article
@@ -376,6 +500,14 @@ export function UrgeDashboard({
               a crisis hotline now. You are not alone.
             </p>
           )}
+          <button
+            type="button"
+            className="btn-secondary w-full sm:w-auto"
+            onClick={startNewCheckIn}
+            aria-label="Start a new check-in"
+          >
+            New check-in
+          </button>
         </div>
       )}
     </section>

@@ -175,7 +175,13 @@ export function AppShell() {
 
         {view === 'home' && <HomeDashboard onNavigate={setView} />}
         {view === 'checkin' && <UrgeDashboard />}
-        {view === 'pause' && <GenerativeFriction forceShow />}
+        {view === 'pause' && (
+          <GenerativeFriction
+            forceShow
+            onContinue={() => setView('home')}
+            onAlternative={() => setView('home')}
+          />
+        )}
         {view === 'excuses' && <ExcuseVectoring />}
         {view === 'plan' && <ContractGuardrails />}
         {view === 'settings' && <ProfileSetup />}

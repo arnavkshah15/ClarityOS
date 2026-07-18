@@ -8,7 +8,23 @@ jest.mock('@/components/urge-dashboard', () => ({
   UrgeDashboard: () => <div>UrgeDashboardMock</div>,
 }));
 jest.mock('@/components/generative-friction', () => ({
-  GenerativeFriction: () => <div>FrictionMock</div>,
+  GenerativeFriction: ({
+    onContinue,
+    onAlternative,
+  }: {
+    onContinue?: () => void;
+    onAlternative?: (action: string) => void;
+  }) => (
+    <div>
+      FrictionMock
+      <button type="button" onClick={onContinue}>
+        mock-continue
+      </button>
+      <button type="button" onClick={() => onAlternative?.('walk')}>
+        mock-alternative
+      </button>
+    </div>
+  ),
 }));
 jest.mock('@/components/excuse-vectoring', () => ({
   ExcuseVectoring: () => <div>ExcuseMock</div>,
@@ -102,5 +118,39 @@ describe('AppShell', () => {
     expect(
       screen.getByRole('link', { name: /skip to main content/i })
     ).toHaveAttribute('href', '#main-content');
+  });
+
+  it('pause view Continue navigates back to home (regression)', async () => {
+    useHabitStore.setState({
+      isHydrated: true,
+      profile: createEmptyProfile({ primaryHabit: 'smoking' }),
+    });
+    const user = userEvent.setup();
+    render(<AppShell />);
+
+    // Navigate to pause view
+    await user.click(screen.getAllByRole('button', { name: /^pause$/i })[0]!);
+    expect(screen.getByText(/FrictionMock/)).toBeInTheDocument();
+
+    // Click the continue callback — should navigate back to home
+    await user.click(screen.getByRole('button', { name: /mock-continue/i }));
+    expect(
+      screen.getByRole('button', { name: /i'm feeling an urge/i })
+    ).toBeInTheDocument();
+  });
+
+  it('pause view Alternative navigates back to home', async () => {
+    useHabitStore.setState({
+      isHydrated: true,
+      profile: createEmptyProfile({ primaryHabit: 'smoking' }),
+    });
+    const user = userEvent.setup();
+    render(<AppShell />);
+
+    await user.click(screen.getAllByRole('button', { name: /^pause$/i })[0]!);
+    await user.click(screen.getByRole('button', { name: /mock-alternative/i }));
+    expect(
+      screen.getByRole('button', { name: /i'm feeling an urge/i })
+    ).toBeInTheDocument();
   });
 });

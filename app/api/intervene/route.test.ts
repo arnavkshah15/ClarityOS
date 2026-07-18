@@ -159,7 +159,7 @@ describe('POST /api/intervene', () => {
     expect(res.status).toBe(400);
   });
 
-  it('returns 200 on success', async () => {
+  it('returns 200 on success with security headers', async () => {
     generateIntervention.mockResolvedValue({
       mode: 'friction',
       friction: {
@@ -174,6 +174,10 @@ describe('POST /api/intervene', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.mode).toBe('friction');
+    // Security headers
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(res.headers.get('X-RateLimit-Limit')).toBe('60');
   });
 
   it('maps GeminiConfigError to 503', async () => {
@@ -215,11 +219,14 @@ describe('POST /api/intervene', () => {
 });
 
 describe('GET /api/intervene', () => {
-  it('documents modes', async () => {
+  it('documents modes and includes daily_nudge', async () => {
     const res = await GET();
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.service).toBe('clarityos-intervene');
     expect(body.modes).toContain('urge_analysis');
+    expect(body.modes).toContain('daily_nudge');
+    // Security headers on GET too
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
   });
 });

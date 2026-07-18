@@ -55,12 +55,6 @@ export function buildFrictionContext(
 }
 
 
-export function toProfilePayload(
-  profile: ReturnType<typeof useHabitStore.getState>['profile']
-) {
-  if (!profile) return undefined;
-  return profile;
-}
 
 export function GenerativeFriction(props: GenerativeFrictionProps) {
   const forceShow = props.forceShow === true;
@@ -93,7 +87,7 @@ export function GenerativeFriction(props: GenerativeFrictionProps) {
         mode: 'friction',
         currentHour,
         text: buildFrictionContext(profile),
-        profile: toProfilePayload(profile),
+        profile: profile ?? undefined,
       });
       if (response.mode !== 'friction') {
         throw new Error('Unexpected response mode');

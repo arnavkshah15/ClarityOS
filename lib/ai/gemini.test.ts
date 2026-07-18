@@ -105,7 +105,7 @@ describe('mapParsedResponse', () => {
     }
   });
 
-  it('maps excuse_vector and contract_audit', () => {
+  it('maps excuse_vector, contract_audit, and daily_nudge', () => {
     const excuse = mapParsedResponse(
       'excuse_vector',
       JSON.stringify({
@@ -130,6 +130,20 @@ describe('mapParsedResponse', () => {
       })
     );
     expect(audit.mode).toBe('contract_audit');
+
+    const nudge = mapParsedResponse(
+      'daily_nudge',
+      JSON.stringify({
+        greeting: 'Good morning!',
+        motivationalMessage: 'You got this.',
+        todayFocus: 'No scrolling after 9pm.',
+        affirmation: 'I am in control.',
+      })
+    );
+    expect(nudge.mode).toBe('daily_nudge');
+    if (nudge.mode === 'daily_nudge') {
+      expect(nudge.nudge.greeting).toBe('Good morning!');
+    }
   });
 
   it('throws GeminiParseError on empty / invalid / bad shape', () => {
@@ -147,6 +161,9 @@ describe('mapParsedResponse', () => {
     expect(() =>
       mapParsedResponse('contract_audit', JSON.stringify({ aligned: 'x' }))
     ).toThrow(/Invalid contract_audit/);
+    expect(() =>
+      mapParsedResponse('daily_nudge', JSON.stringify({ greeting: 1 }))
+    ).toThrow(/Invalid daily_nudge/);
     expect(() =>
       mapParsedResponse('unknown' as never, '{}')
     ).toThrow(/Unsupported mode/);

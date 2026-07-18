@@ -2,10 +2,15 @@
 
 /**
  * Post-onboarding home: clear "what do I do next?" hierarchy.
+ * Features: daily AI nudge, 7-day trend chart, progress stats, tool nav.
  */
 
+import { useCallback, useEffect, useState } from 'react';
 import { useHabitStore } from '@/store/habit-store';
 import { hasPrimaryHabit } from '@/components/habit-metrics';
+import { ProgressChart } from '@/components/progress-chart';
+import { callIntervene } from '@/lib/api/client';
+import type { DailyNudge } from '@/types/habit';
 
 export type AppView =
   | 'home'
@@ -66,11 +71,36 @@ export function HomeDashboard({ onNavigate }: HomeDashboardProps) {
   const profile = useHabitStore((s) => s.profile);
   const metrics = useHabitStore((s) => s.metrics);
 
+  const [nudge, setNudge] = useState<DailyNudge | null>(null);
+  const [nudgeLoading, setNudgeLoading] = useState(false);
+
   const name = profile?.displayName?.trim() || 'Friend';
   const hour = new Date().getHours();
   const inRiskWindow = Boolean(
     profile?.highRiskHours?.includes(hour)
   );
+
+  const fetchNudge = useCallback(async () => {
+    if (!profile?.primaryHabit || nudge || nudgeLoading) return;
+    setNudgeLoading(true);
+    try {
+      const res = await callIntervene({
+        mode: 'daily_nudge',
+        currentHour: hour,
+        profile,
+      });
+      if (res.mode === 'daily_nudge') setNudge(res.nudge);
+    } catch {
+      // Non-critical — silently skip if AI unavailable
+    } finally {
+      setNudgeLoading(false);
+    }
+  }, [profile, nudge, nudgeLoading, hour]);
+
+  useEffect(() => {
+    void fetchNudge();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -137,6 +167,37 @@ export function HomeDashboard({ onNavigate }: HomeDashboardProps) {
         </p>
       </section>
 
+      {/* AI Daily Nudge */}
+      {(nudge || nudgeLoading) && (
+        <section
+          className="card border-clarity-primary/30 bg-clarity-primarySoft"
+          aria-labelledby="nudge-heading"
+          aria-live="polite"
+        >
+          <p className="section-kicker text-clarity-primary">Today&apos;s nudge</p>
+          {nudgeLoading ? (
+            <p className="mt-2 text-sm text-clarity-muted" role="status">
+              Generating your personalized message…
+            </p>
+          ) : nudge ? (
+            <>
+              <h2 id="nudge-heading" className="mt-2 text-lg font-semibold text-clarity-text">
+                {nudge.greeting}
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-clarity-text">
+                {nudge.motivationalMessage}
+              </p>
+              <p className="mt-3 rounded-lg bg-clarity-primarySoft/60 px-3 py-2 text-sm font-medium text-clarity-primary">
+                Today&apos;s focus: {nudge.todayFocus}
+              </p>
+              <p className="mt-2 text-xs italic text-clarity-muted">
+                &ldquo;{nudge.affirmation}&rdquo;
+              </p>
+            </>
+          ) : null}
+        </section>
+      )}
+
       {/* Progress */}
       <section aria-labelledby="progress-heading">
         <h2 id="progress-heading" className="text-sm font-semibold text-clarity-muted">
@@ -177,6 +238,9 @@ export function HomeDashboard({ onNavigate }: HomeDashboardProps) {
           ))}
         </ul>
       </section>
+
+      {/* 7-day trend chart */}
+      <ProgressChart />
 
       {/* How it works */}
       <section className="card-quiet" aria-labelledby="how-heading">
@@ -225,3 +289,4 @@ export function HomeDashboard({ onNavigate }: HomeDashboardProps) {
 }
 
 export default HomeDashboard;
+

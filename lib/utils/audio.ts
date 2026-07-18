@@ -4,6 +4,9 @@
  */
 
 export const CONFESSIONAL_DURATION_MS = 15_000;
+/** Extra grace after the target duration before we force-resolve. */
+export const RECORDING_STOP_GRACE_MS = 2_000;
+
 export const PREFERRED_MIME_TYPES = [
   'audio/webm;codecs=opus',
   'audio/webm',
@@ -105,6 +108,8 @@ export interface RecordConfessionalOptions {
   stream?: MediaStream;
   MediaRecorderImpl?: typeof MediaRecorder;
   now?: () => number;
+  /** Optional abort signal to cancel mid-recording. */
+  signal?: AbortSignal;
 }
 
 function resolveDuration(options: RecordConfessionalOptions): number {
@@ -135,10 +140,6 @@ export function resolveActualMime(
   return 'audio/webm';
 }
 
-/**
- * Records a fixed-length audio confessional then resolves with the blob.
- * Uses MediaRecorder; timers are injectable for deterministic tests.
- */
 /** Normalize optional options bag. */
 export function normalizeRecordOptions(
   options?: RecordConfessionalOptions
@@ -146,6 +147,29 @@ export function normalizeRecordOptions(
   return options ? options : {};
 }
 
+/**
+ * Safely stop a MediaRecorder — request final chunk first (browser quirks).
+ */
+export function safeStopRecorder(recorder: MediaRecorder): void {
+  try {
+    if (recorder.state === 'inactive') return;
+    if (typeof recorder.requestData === 'function' && recorder.state === 'recording') {
+      try {
+        recorder.requestData();
+      } catch {
+        // some browsers throw if no data yet
+      }
+    }
+    recorder.stop();
+  } catch {
+    // already stopped / invalid state
+  }
+}
+
+/**
+ * Records a fixed-length audio confessional then resolves with the blob.
+ * Always settles (resolve or reject) so UI cannot stay locked forever.
+ */
 export async function recordConfessional(
   options?: RecordConfessionalOptions
 ): Promise<RecordingResult> {
@@ -153,6 +177,11 @@ export async function recordConfessional(
   const durationMs = resolveDuration(opts);
   const MediaRecorderImpl = resolveRecorder(opts);
   const now = resolveNow(opts);
+  const signal = opts.signal;
+
+  if (signal?.aborted) {
+    throw new Error('Recording cancelled');
+  }
 
   const ownedStream = !opts.stream;
   const stream = opts.stream
@@ -164,6 +193,56 @@ export async function recordConfessional(
   return new Promise<RecordingResult>((resolve, reject) => {
     const chunks: BlobPart[] = [];
     let recorder: MediaRecorder;
+    let settled = false;
+    let stopTimer: ReturnType<typeof setTimeout> | null = null;
+    let forceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (stopTimer) clearTimeout(stopTimer);
+      if (forceTimer) clearTimeout(forceTimer);
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      if (ownedStream) stopStream(stream);
+    };
+
+    const settleResolve = (result: RecordingResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const settleReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const finish = () => {
+      const actualMime = resolveActualMime(
+        recorder?.mimeType,
+        mimeType
+      );
+      const blob = new Blob(chunks, { type: actualMime });
+      settleResolve({
+        blob,
+        mimeType: actualMime,
+        durationMs: now() - start,
+      });
+    };
+
+    const onAbort = () => {
+      try {
+        if (recorder && recorder.state !== 'inactive') {
+          safeStopRecorder(recorder);
+        }
+      } catch {
+        // ignore
+      }
+      settleReject(new Error('Recording cancelled'));
+    };
 
     try {
       if (mimeType) {
@@ -172,18 +251,14 @@ export async function recordConfessional(
         recorder = new MediaRecorderImpl(stream);
       }
     } catch (err) {
-      if (ownedStream) {
-        stopStream(stream);
-      }
+      if (ownedStream) stopStream(stream);
       if (err instanceof Error) {
-        reject(err);
+        settleReject(err);
       } else {
-        reject(new Error('MediaRecorder init failed'));
+        settleReject(new Error('MediaRecorder init failed'));
       }
       return;
     }
-
-    const actualMime = resolveActualMime(recorder.mimeType, mimeType);
 
     recorder.ondataavailable = (event: BlobEvent) => {
       if (event.data && event.data.size > 0) {
@@ -192,30 +267,44 @@ export async function recordConfessional(
     };
 
     recorder.onerror = () => {
-      if (ownedStream) {
-        stopStream(stream);
-      }
-      reject(new Error('MediaRecorder error'));
+      settleReject(new Error('MediaRecorder error'));
     };
 
     recorder.onstop = () => {
-      if (ownedStream) {
-        stopStream(stream);
-      }
-      const blob = new Blob(chunks, { type: actualMime });
-      resolve({
-        blob,
-        mimeType: actualMime,
-        durationMs: now() - start,
-      });
+      finish();
     };
 
-    recorder.start(250);
+    if (signal) {
+      signal.addEventListener('abort', onAbort);
+    }
 
-    setTimeout(() => {
-      if (recorder.state !== 'inactive') {
-        recorder.stop();
-      }
+    try {
+      // timeslice helps some browsers emit chunks before stop
+      recorder.start(250);
+    } catch (err) {
+      settleReject(
+        err instanceof Error ? err : new Error('MediaRecorder start failed')
+      );
+      return;
+    }
+
+    // Stop at the target duration
+    stopTimer = setTimeout(() => {
+      safeStopRecorder(recorder);
     }, durationMs);
+
+    // Force settle if onstop never fires (known browser edge case)
+    forceTimer = setTimeout(() => {
+      if (settled) return;
+      try {
+        safeStopRecorder(recorder);
+      } catch {
+        // ignore
+      }
+      // If still not settled after stop attempt, finish with whatever we have
+      setTimeout(() => {
+        if (!settled) finish();
+      }, 300);
+    }, durationMs + RECORDING_STOP_GRACE_MS);
   });
 }

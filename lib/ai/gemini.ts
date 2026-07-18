@@ -7,9 +7,11 @@ import {
   GoogleGenerativeAI,
   type GenerativeModel,
   type Part,
+  type Schema,
 } from '@google/generative-ai';
 import type {
   ContractAudit,
+  DailyNudge,
   ExcuseAnalysis,
   FrictionPayload,
   InterveneMode,
@@ -23,6 +25,7 @@ import {
   buildUserPrompt,
   getSchemaForMode,
   validateContractAudit,
+  validateDailyNudge,
   validateExcuseAnalysis,
   validateFriction,
   validateUrgeAnalysis,
@@ -131,6 +134,7 @@ export async function generateIntervention(
     intensity: request.intensity,
     currentHour: request.currentHour,
     profileSummary,
+    resisted: request.resisted,
   });
 
   const parts: Part[] = [{ text: userPrompt }];
@@ -157,12 +161,11 @@ export async function generateIntervention(
       generationConfig: {
         // Force JSON-only output — never markdown-wrapped
         responseMimeType: 'application/json',
-        // Deterministic schema via Gemini responseSchema
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        responseSchema: schema as any,
+        // Cast to SDK Schema type — our plain-object schemas are structurally compatible
+        responseSchema: schema as Schema,
         temperature: 0.4,
-      } as Record<string, unknown>,
-    } as Parameters<GenerativeModel['generateContent']>[0]);
+      },
+    });
     rawText = result.response.text();
   } catch (err) {
     throw new GeminiAiError(formatCaughtError(err, 'Unknown AI error'));
@@ -222,6 +225,12 @@ export function mapParsedResponse(
         throw new GeminiParseError('Invalid contract_audit payload shape');
       }
       return { mode: 'contract_audit', audit: parsed as ContractAudit };
+    }
+    case 'daily_nudge': {
+      if (!validateDailyNudge(parsed)) {
+        throw new GeminiParseError('Invalid daily_nudge payload shape');
+      }
+      return { mode: 'daily_nudge', nudge: parsed as DailyNudge };
     }
     default:
       throw new GeminiParseError(`Unsupported mode: ${String(mode)}`);
