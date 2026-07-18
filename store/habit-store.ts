@@ -8,9 +8,6 @@ import { create } from 'zustand';
 import {
   computeMetrics,
   createDefaultMetrics,
-  type ExcuseAnalysis,
-  type FrictionPayload,
-  type ContractAudit,
   type HabitStore,
   type UrgeLog,
   type UserProfile,
